@@ -2,6 +2,7 @@
   import '@fontsource-variable/geist';
   import { onMount } from 'svelte';
   import '../app.css';
+  import JournalDemo from '../lib/JournalDemo.svelte';
   import LanguageSwitcher from '../lib/LanguageSwitcher.svelte';
   import {
     type CaptureMode,
@@ -24,6 +25,7 @@
   import MinimalExperience from '../lib/styles/MinimalExperience.svelte';
   import SketchExperience from '../lib/styles/SketchExperience.svelte';
 
+  let showJournal = $state(true);
   let visualLanguage = $state<VisualLanguage>('sketch');
   let view = $state<View>('splash');
   let polarityByLanguage = $state<Record<VisualLanguage, Polarity>>({
@@ -54,6 +56,7 @@
       paramStyle === 'sketch' ||
       paramStyle === 'minimal'
     ) {
+      showJournal = false;
       visualLanguage = paramStyle;
       setSoundProfile(paramStyle);
     } else {
@@ -168,9 +171,16 @@
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} onpointerdown={() => unlockHaptics()} />
+<svelte:window onkeydown={showJournal ? undefined : handleKeydown} onpointerdown={showJournal ? undefined : () => unlockHaptics()} />
 
 <svelte:head>
+  <meta name="theme-color" content={showJournal ? '#fbf8f2' : '#090c10'} />
+  {#if !showJournal}
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&family=Patrick+Hand&display=swap"
+      rel="stylesheet"
+    />
+  {/if}
   <title>BUDDY BOT — Diario personale · Voce · Testo · Vault</title>
   <meta
     name="description"
@@ -184,90 +194,94 @@
   <meta property="og:type" content="website" />
 </svelte:head>
 
-<LanguageSwitcher active={visualLanguage} {polarity} onSelect={selectLanguage} />
-
-{#if visualLanguage === 'fui'}
-  <FuiExperience
-    {view}
-    {polarity}
-    {fxEnabled}
-    {sfxEnabled}
-    {captureMode}
-    {capturing}
-    {liveLatency}
-    {selectedPreset}
-    {customSent}
-    {voicePlaying}
-    onOpenView={openView}
-    onModeChange={(next) => (captureMode = next)}
-    onSubmitNote={handleSubmitNote}
-    onSelectPreset={handleSelectPreset}
-    onToggleVoice={handleToggleVoice}
-    onToggleSfx={toggleSfx}
-    onToggleFx={toggleFx}
-    onTogglePolarity={togglePolarity}
-  />
-{:else if visualLanguage === 'cartoon'}
-  <CartoonExperience
-    {view}
-    {polarity}
-    {fxEnabled}
-    {sfxEnabled}
-    {captureMode}
-    {capturing}
-    {liveLatency}
-    {selectedPreset}
-    {customSent}
-    {voicePlaying}
-    onOpenView={openView}
-    onModeChange={(next) => (captureMode = next)}
-    onSubmitNote={handleSubmitNote}
-    onSelectPreset={handleSelectPreset}
-    onToggleVoice={handleToggleVoice}
-    onToggleSfx={toggleSfx}
-    onToggleFx={toggleFx}
-    onTogglePolarity={togglePolarity}
-  />
-{:else if visualLanguage === 'sketch'}
-  <SketchExperience
-    {view}
-    {polarity}
-    {fxEnabled}
-    {sfxEnabled}
-    {captureMode}
-    {capturing}
-    {liveLatency}
-    {selectedPreset}
-    {customSent}
-    {voicePlaying}
-    onOpenView={openView}
-    onModeChange={(next) => (captureMode = next)}
-    onSubmitNote={handleSubmitNote}
-    onSelectPreset={handleSelectPreset}
-    onToggleVoice={handleToggleVoice}
-    onToggleSfx={toggleSfx}
-    onToggleFx={toggleFx}
-    onTogglePolarity={togglePolarity}
-  />
+{#if showJournal}
+  <JournalDemo />
 {:else}
-  <MinimalExperience
-    {view}
-    {polarity}
-    {fxEnabled}
-    {sfxEnabled}
-    {captureMode}
-    {capturing}
-    {liveLatency}
-    {selectedPreset}
-    {customSent}
-    {voicePlaying}
-    onOpenView={openView}
-    onModeChange={(next) => (captureMode = next)}
-    onSubmitNote={handleSubmitNote}
-    onSelectPreset={handleSelectPreset}
-    onToggleVoice={handleToggleVoice}
-    onToggleSfx={toggleSfx}
-    onToggleFx={toggleFx}
-    onTogglePolarity={togglePolarity}
-  />
+  <LanguageSwitcher active={visualLanguage} {polarity} onSelect={selectLanguage} />
+
+  {#if visualLanguage === 'fui'}
+    <FuiExperience
+      {view}
+      {polarity}
+      {fxEnabled}
+      {sfxEnabled}
+      {captureMode}
+      {capturing}
+      {liveLatency}
+      {selectedPreset}
+      {customSent}
+      {voicePlaying}
+      onOpenView={openView}
+      onModeChange={(next) => (captureMode = next)}
+      onSubmitNote={handleSubmitNote}
+      onSelectPreset={handleSelectPreset}
+      onToggleVoice={handleToggleVoice}
+      onToggleSfx={toggleSfx}
+      onToggleFx={toggleFx}
+      onTogglePolarity={togglePolarity}
+    />
+  {:else if visualLanguage === 'cartoon'}
+    <CartoonExperience
+      {view}
+      {polarity}
+      {fxEnabled}
+      {sfxEnabled}
+      {captureMode}
+      {capturing}
+      {liveLatency}
+      {selectedPreset}
+      {customSent}
+      {voicePlaying}
+      onOpenView={openView}
+      onModeChange={(next) => (captureMode = next)}
+      onSubmitNote={handleSubmitNote}
+      onSelectPreset={handleSelectPreset}
+      onToggleVoice={handleToggleVoice}
+      onToggleSfx={toggleSfx}
+      onToggleFx={toggleFx}
+      onTogglePolarity={togglePolarity}
+    />
+  {:else if visualLanguage === 'sketch'}
+    <SketchExperience
+      {view}
+      {polarity}
+      {fxEnabled}
+      {sfxEnabled}
+      {captureMode}
+      {capturing}
+      {liveLatency}
+      {selectedPreset}
+      {customSent}
+      {voicePlaying}
+      onOpenView={openView}
+      onModeChange={(next) => (captureMode = next)}
+      onSubmitNote={handleSubmitNote}
+      onSelectPreset={handleSelectPreset}
+      onToggleVoice={handleToggleVoice}
+      onToggleSfx={toggleSfx}
+      onToggleFx={toggleFx}
+      onTogglePolarity={togglePolarity}
+    />
+  {:else}
+    <MinimalExperience
+      {view}
+      {polarity}
+      {fxEnabled}
+      {sfxEnabled}
+      {captureMode}
+      {capturing}
+      {liveLatency}
+      {selectedPreset}
+      {customSent}
+      {voicePlaying}
+      onOpenView={openView}
+      onModeChange={(next) => (captureMode = next)}
+      onSubmitNote={handleSubmitNote}
+      onSelectPreset={handleSelectPreset}
+      onToggleVoice={handleToggleVoice}
+      onToggleSfx={toggleSfx}
+      onToggleFx={toggleFx}
+      onTogglePolarity={togglePolarity}
+    />
+  {/if}
 {/if}
