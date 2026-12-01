@@ -11,3 +11,5 @@ node_modules/
 wrangler.production.jsonc
 *.local.json
 /.legacy-diariobot/
+/site/.svelte-kit/
+/site/build/
