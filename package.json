@@ -6,13 +6,15 @@
   "scripts": {
     "check": "pnpm env:check && pnpm typecheck && pnpm lint && pnpm format:check",
     "env:check": "varlock load --path .env.schema",
-    "typecheck": "tsc --noEmit && tsc --project tsconfig.test.json",
+    "typecheck": "tsc --noEmit && tsc --project tsconfig.test.json && pnpm --filter @buddy-bot/site check",
     "lint": "oxlint --deny-warnings alchemy.run.ts src scripts test",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "test": "vitest run",
+    "test": "vitest run && node --test test/pilot-goal-recovery.test.mjs test/pilot-score.test.mjs test/pilot-corpus.test.mjs test/pilot-corpus-audio.test.mjs",
     "dev": "varlock run --inject vars -- alchemy dev",
     "dev:phone": "varlock run --inject vars --path .env.schema --path .dev.vars --path .dev.vars.phone -- alchemy dev",
+    "dev:site": "pnpm --filter @buddy-bot/site dev",
+    "build:site": "pnpm --filter @buddy-bot/site build",
     "hooks:install": "lefthook install"
   },
   "dependencies": {
