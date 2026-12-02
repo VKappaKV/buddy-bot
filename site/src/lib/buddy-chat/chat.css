@@ -1,0 +1,339 @@
+.buddy-chat-theme {
+  --canvas: #faf6f2;
+  --paper: #fffdf9;
+  --surface: #f4ece8;
+  --edge: #e6d9db;
+  --ink: #321b2a;
+  --muted: #624858;
+  --accent: #5b2b47;
+  --tint: #f7c7dc;
+  --rosewater: #f4e4ae;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --serif: Georgia, 'Times New Roman', serif;
+}
+
+.buddy-thread {
+  box-sizing: border-box;
+}
+.buddy-thread *,
+.buddy-thread *::before,
+.buddy-thread *::after {
+  box-sizing: border-box;
+}
+.buddy-thread :where(p, blockquote) {
+  margin: 0;
+}
+.buddy-thread :where(button, textarea) {
+  font: inherit;
+  color: inherit;
+}
+.buddy-thread :where(button, summary, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.buddy-thread {
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--edge);
+  border-radius: 1.15rem;
+  background: var(--paper);
+  box-shadow: 0 18px 34px -28px #321b2a45;
+  height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.buddy-conversation {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  min-height: 0;
+  padding: clamp(0.85rem, 3vw, 1.2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.buddy-avatar {
+  display: block;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0.2rem;
+  border-radius: 0.65rem;
+  background: var(--rosewater);
+  object-fit: contain;
+}
+
+.buddy-group {
+  display: grid;
+  justify-items: start;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.buddy-welcome {
+  display: grid;
+  grid-template-columns: 2.25rem minmax(0, 1fr);
+  gap: 0.65rem;
+}
+.buddy-speaker {
+  padding-inline: 0.1rem;
+  font-size: 0.8rem;
+}
+
+.buddy-bubble {
+  max-width: min(100%, 38ch);
+  padding: 0.57rem 0.73rem;
+  border-radius: 0.95rem;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.buddy-group .buddy-bubble {
+  border-start-start-radius: 0.32rem;
+}
+.buddy-thread code {
+  font-size: 0.9em;
+}
+
+.buddy-history {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.buddy-typing {
+  justify-self: start;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.buddy-user {
+  display: grid;
+  justify-items: end;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.buddy-user .buddy-bubble {
+  background: var(--tint);
+  border-end-end-radius: 0.25rem;
+  white-space: pre-wrap;
+}
+.buddy-voice-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.buddy-sticker-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(2.8rem, 19cqw, 5.2rem);
+  gap: 0.4rem;
+  align-items: start;
+  width: 100%;
+}
+.buddy-sticker-row .buddy-bubble {
+  justify-self: start;
+}
+.buddy-sticker {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+.buddy-quoted {
+  margin-top: 0.4rem;
+  padding-inline-start: 0.55rem;
+  border-inline-start: 2px solid #d5c1c9;
+  white-space: pre-wrap;
+}
+.buddy-journal-action {
+  min-height: 44px;
+  margin-top: 0.35rem;
+  padding: 0.3rem 0.55rem;
+  border: 1px solid #d5c1c9;
+  border-radius: 0.55rem;
+  background: var(--paper);
+  color: var(--accent);
+  font-size: 0.82rem;
+  font-weight: 650;
+  text-align: start;
+  cursor: pointer;
+}
+.buddy-note-list {
+  margin: 0.35rem 0 0;
+  padding-inline-start: 1.05rem;
+}
+.buddy-note-list li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.buddy-note-list li + li {
+  margin-top: 0.3rem;
+}
+
+.buddy-composer {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.2rem;
+  margin: clamp(0.55rem, 2vw, 0.75rem);
+  padding: 0.58rem;
+  border: 1px solid var(--edge);
+  border-radius: 1.05rem;
+  background: var(--surface);
+}
+
+.buddy-composer:focus-within {
+  border-color: var(--accent);
+}
+
+.buddy-composer textarea {
+  display: block;
+  width: 100%;
+  min-height: 2.9rem;
+  padding: 0.14rem 0.2rem;
+  background: transparent;
+  border: 0;
+  resize: none;
+}
+
+.buddy-thread .buddy-composer textarea:focus {
+  outline: none;
+}
+.buddy-composer textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.buddy-composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.buddy-input-options {
+  position: relative;
+}
+.buddy-input-options summary {
+  list-style: none;
+}
+.buddy-input-options summary::-webkit-details-marker {
+  display: none;
+}
+
+.buddy-input-menu {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + 0.4rem);
+  inset-inline-start: 0;
+  width: max-content;
+  max-width: 14rem;
+  padding: 0.25rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.7rem;
+  background: var(--paper);
+  box-shadow: 0 5px 16px #321b2a21;
+}
+
+.buddy-input-menu button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding-inline: 0.55rem;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  text-align: start;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.buddy-round-button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid #d5c1c9;
+  border-radius: 50%;
+  background: transparent;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.buddy-send-button {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.buddy-source {
+  padding-inline: 0.22rem;
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.buddy-mic-icon {
+  position: relative;
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+.buddy-mic-icon::before,
+.buddy-mic-icon::after {
+  content: '';
+  position: absolute;
+}
+.buddy-mic-icon::before {
+  inset: 0 4px 5px;
+  border: 1.5px solid currentColor;
+  border-radius: 999px;
+}
+.buddy-mic-icon::after {
+  inset: 6px 1px 2px;
+  border: 1.5px solid currentColor;
+  border-top: 0;
+  border-radius: 0 0 999px 999px;
+}
+.buddy-mic-icon {
+  background: linear-gradient(currentColor, currentColor) center bottom / 1.5px 4px no-repeat;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .buddy-journal-action:hover,
+  .buddy-round-button:hover {
+    border-color: var(--accent);
+  }
+  .buddy-input-menu button:hover {
+    background: var(--surface);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .buddy-reply {
+    animation: buddy-reply-in 180ms var(--ease-out) both;
+  }
+  .buddy-round-button {
+    transition: transform 140ms var(--ease-out);
+  }
+  .buddy-round-button:active {
+    transform: scale(0.97);
+  }
+
+  @keyframes buddy-reply-in {
+    from {
+      opacity: 0.72;
+      transform: translateY(3px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}

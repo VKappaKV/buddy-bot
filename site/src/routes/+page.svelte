@@ -174,22 +174,22 @@
 <svelte:window onkeydown={showJournal ? undefined : handleKeydown} onpointerdown={showJournal ? undefined : () => unlockHaptics()} />
 
 <svelte:head>
-  <meta name="theme-color" content={showJournal ? '#fbf8f2' : '#090c10'} />
+  <meta name="theme-color" content={showJournal ? '#faf6f2' : '#090c10'} />
   {#if !showJournal}
     <link
       href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&family=Patrick+Hand&display=swap"
       rel="stylesheet"
     />
   {/if}
-  <title>BUDDY BOT — Diario personale · Voce · Testo · Vault</title>
+  <title>Buddy Bot · Dalla chat al tuo diario</title>
   <meta
     name="description"
-    content="Buddy Bot trasforma appunti e vocali da Telegram e WhatsApp in un diario vivo dentro Obsidian."
+    content="Prova Buddy Bot: manda appunti o vocali in chat e rileggili nella tua nota del giorno."
   />
-  <meta property="og:title" content="BUDDY BOT — Diario personale · Voce · Testo · Vault" />
+  <meta property="og:title" content="Buddy Bot · Dalla chat al tuo diario" />
   <meta
     property="og:description"
-    content="Appunti e vocali da chat direttamente nel tuo vault Obsidian."
+    content="Appunti e vocali dalla chat alla tua nota del giorno."
   />
   <meta property="og:type" content="website" />
 </svelte:head>

@@ -1,133 +1,89 @@
 <script lang="ts">
-  import { GITHUB_URL, PRESETS, VAULT_ENTRIES, VOICE_TRANSCRIPT, type CaptureMode } from './buddyData';
+  import { GITHUB_URL } from './buddyData';
+  import brandIcon from './assets/buddy-brand.png';
   import journalArt from './assets/journal-rabbit.webp';
+  import ChatThread from './buddy-chat/ChatThread.svelte';
 
   const steps = [
-    { symbol: '✎', title: 'Scrivi dalla chat', description: 'Appunta un pensiero su Telegram o WhatsApp.' },
-    { symbol: '∿', title: 'Manda un vocale', description: 'Buddy trascrive la tua registrazione.' },
-    { symbol: '▤', title: 'Ritrovalo nel vault', description: 'Rileggi gli appunti nel diario Obsidian.' },
+    { symbol: '✎', title: 'Scrivi in chat', description: 'Manda un appunto a Buddy su Telegram.' },
+    { symbol: '∿', title: 'Detta un pensiero', description: 'Se mandi un vocale, Buddy lo trascrive.' },
+    { symbol: '▤', title: 'Rileggi la nota di oggi', description: 'Scrivi /oggi in chat per ritrovare appunti e trascrizioni.' },
   ] as const;
-
-  const modes = [
-    { id: 'text', label: 'Testo' },
-    { id: 'voice', label: 'Vocale' },
-    { id: 'vault', label: 'Vault' },
-  ] as const;
-
-  let mode = $state<CaptureMode>('text');
-  let draft = $state('');
-  let note = $state('');
-
-  function saveNote(event: SubmitEvent) {
-    event.preventDefault();
-    const text = draft.trim();
-    if (!text) return;
-    note = text;
-    draft = '';
-  }
 </script>
 
-<div class="journal">
+<div class="journal" id="inizio">
   <header class="masthead frame">
-    <a class="brand" href="/" aria-label="Buddy Bot, home">
-      <span class="brand-icon" aria-hidden="true"><span></span></span>
+    <a class="brand" href="#inizio" aria-label="Buddy Bot, inizio" data-sveltekit-reload>
+      <img class="brand-icon" src={brandIcon} alt="" width="31" height="31" />
       Buddy Bot
     </a>
     <nav aria-label="Navigazione principale">
-      <a href="#come-funziona">Come funziona</a>
+      <a href="#come-funziona" data-sveltekit-reload>Come funziona</a>
       <a href="?style=sketch" data-sveltekit-reload>Altri stili</a>
     </nav>
   </header>
 
-  <main class="frame">
-    <section class="hero" aria-labelledby="journal-title">
-      <div class="hero-copy">
-        <h1 id="journal-title">Un posto per quello che vuoi <em>ricordare.</em></h1>
-        <p>Scrivi un appunto o manda un vocale dalla chat. Buddy li raccoglie nel tuo diario Obsidian.</p>
-        <a class="action hero-action" href="#demo">Prova il diario <span aria-hidden="true">↓</span></a>
-      </div>
-      <div class="illustration">
-        <img src={journalArt} alt="" width="1312" height="1199" fetchpriority="high" />
+  <main class="frame stage">
+    <section class="splash" aria-labelledby="journal-title">
+      <div class="cover">
+        <img class="cover-art" src={journalArt} alt="" width="1312" height="1199" fetchpriority="high" />
+        <h1 id="journal-title">Dalla chat <em>al tuo diario.</em></h1>
+        <p>Manda un appunto o un vocale. Buddy li raccoglie nella nota di oggi.</p>
+        <a class="action splash-action" href="#demo" data-sveltekit-reload>
+          Prova la chat <span aria-hidden="true">→</span>
+        </a>
       </div>
     </section>
 
-    <ol class="steps" id="come-funziona" aria-label="Come funziona">
-      {#each steps as step (step.title)}
-        <li>
-          <span class="step-symbol" aria-hidden="true">{step.symbol}</span>
-          <div>
-            <h2>{step.title}</h2>
-            <p>{step.description}</p>
-          </div>
-        </li>
-      {/each}
-    </ol>
+    <section class="panel info" id="come-funziona" tabindex="-1" aria-labelledby="info-title">
+      <a class="back" href="#inizio" data-sveltekit-reload><span aria-hidden="true">←</span> Inizio</a>
+      <h1 class="panel-title" id="info-title">Come funziona Buddy</h1>
+      <ol class="steps" role="list">
+        {#each steps as step (step.title)}
+          <li>
+            <span class="step-symbol" aria-hidden="true">{step.symbol}</span>
+            <div>
+              <h2>{step.title}</h2>
+              <p>{step.description}</p>
+            </div>
+          </li>
+        {/each}
+      </ol>
+      <a class="action" href="#demo" data-sveltekit-reload>
+        Prova la chat <span aria-hidden="true">→</span>
+      </a>
+    </section>
 
-    <section class="demo" id="demo" aria-labelledby="demo-title">
-      <div class="demo-heading">
-        <h2 id="demo-title">Prova a lasciare una nota.</h2>
-        <p>Questa è una demo. Le note restano in questa pagina fino a quando la chiudi o la ricarichi.</p>
+    <section class="panel demo" id="demo" tabindex="-1" aria-label="Demo di Buddy">
+      <a class="back" href="#inizio" data-sveltekit-reload><span aria-hidden="true">←</span> Inizio</a>
+      <div class="demo-chat buddy-chat-theme">
+        <ChatThread />
       </div>
-      <div class="demo-card">
-        <div class="modes" role="group" aria-label="Vista della demo">
-          {#each modes as item (item.id)}
-            <button type="button" aria-pressed={mode === item.id} onclick={() => (mode = item.id)}>
-              {item.label}
-            </button>
-          {/each}
-        </div>
-
-        <div class="demo-content">
-          {#if mode === 'text'}
-            <form onsubmit={saveNote}>
-              <label for="journal-note">Nota di prova</label>
-              <textarea id="journal-note" rows="3" maxlength="500" bind:value={draft}></textarea>
-              <div class="form-actions">
-                <button class="example" type="button" onclick={() => (draft = PRESETS[0].input)}>Usa un esempio</button>
-                <button class="action" type="submit" disabled={!draft.trim()}>Aggiungi alla demo</button>
-              </div>
-            </form>
-            <div class="paper paper-preview" role="status">
-              <h3>Nel diario</h3>
-              {#if note}<strong>Nota aggiunta alla demo.</strong><p>{note}</p>
-              {:else}<p>Qui vedrai la tua nota.</p>{/if}
-            </div>
-          {:else if mode === 'voice'}
-            <div class="paper paper-full">
-              <h3>Trascrizione di esempio</h3>
-              <p>{VOICE_TRANSCRIPT}</p>
-            </div>
-          {:else}
-            <div class="paper paper-full">
-              <h3>Anteprima del diario</h3>
-              {#if note}<p>{note}</p>{/if}
-              <p>{VAULT_ENTRIES[1].text}</p>
-            </div>
-          {/if}
-        </div>
-      </div>
+      <p class="demo-note">Gli appunti di prova restano in questa scheda.</p>
     </section>
   </main>
 
   <footer class="masthead frame">
-    <span>Buddy Bot</span>
     <a href={GITHUB_URL}>Codice su GitHub <span aria-hidden="true">↗</span></a>
   </footer>
 </div>
 
 <style>
   .journal {
-    --ink: #261e22;
-    --quiet: #5f5256;
-    --canvas: #fbf8f2;
-    --line: #e3dad3;
-    --pink: #f5cad9;
-    --lilac: #ebe2f6;
-    --yellow: #f6edcb;
-    --green: #e7eddc;
-    --strong: #512e42;
+    --ink: #321b2a;
+    --quiet: #624858;
+    --canvas: #faf6f2;
+    --line: #e6d9db;
+    --pink: #f7c7dc;
+    --blue: #c9ddef;
+    --apricot: #f2bca9;
+    --yellow: #f4e4ae;
+    --strong: #5b2b47;
     --serif: Georgia, 'Times New Roman', serif;
-    min-height: 100svh;
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    min-block-size: 100svh;
     background: var(--canvas);
     color: var(--ink);
     font: 400 1rem/1.6 'Geist Variable', system-ui, sans-serif;
@@ -135,67 +91,90 @@
 
   .frame { width: min(100% - 3.5rem, 74rem); margin-inline: auto; }
 
-  .masthead, nav, .form-actions {
+  .masthead, nav {
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
   }
 
-  .masthead { min-height: 4.5rem; gap: 0 1rem; font-size: 0.875rem; font-weight: 600; }
+  .masthead { min-height: 4rem; gap: 0 1rem; font-size: 0.875rem; font-weight: 600; }
   nav { gap: clamp(0.65rem, 2.2vw, 1.65rem); }
 
-  .masthead a {
+  .masthead a, .back {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
     text-decoration: none;
   }
 
-  .masthead a:hover, .example:hover { text-decoration: underline; text-underline-offset: 0.2em; }
   .brand { gap: 0.55rem; font-size: 1.08rem; }
 
   .brand-icon {
-    display: grid;
-    place-items: center;
+    display: block;
     width: 1.9rem;
     height: 1.9rem;
     border-radius: 0.45rem;
-    background: var(--ink);
   }
 
-  .brand-icon span {
-    width: 0.7rem;
-    height: 0.94rem;
-    border: 1.5px solid var(--canvas);
-    border-inline-start-width: 3px;
-    border-radius: 0.14rem;
-    transform: rotate(-12deg);
-  }
-
-  .hero {
+  .stage {
     display: grid;
-    grid-template-columns: minmax(0, 1.13fr) minmax(0, 1fr);
-    min-height: clamp(24rem, 42vw, 31.5rem);
-    align-items: center;
-    gap: clamp(0.8rem, 3vw, 2.75rem);
-    padding: clamp(1.75rem, 5vw, 4rem);
-    border: 1px solid #e8b6c8;
-    border-radius: 0.75rem;
-    background: var(--pink);
+    place-items: center;
+    padding-block: clamp(1rem, 3svh, 2rem);
   }
 
-  h1, h2, h3 { font-family: var(--serif); text-wrap: balance; }
+  .panel { width: 100%; }
+  .panel:not(:target), .stage:has(> .panel:target) > .splash { display: none; }
+
+  .splash {
+    --card-radius: 1.05rem;
+    position: relative;
+    isolation: isolate;
+    width: min(100% - 1.3rem, 27.5rem);
+  }
+
+  .cover {
+    display: grid;
+    justify-items: center;
+    gap: clamp(0.85rem, 2svh, 1.15rem);
+    padding: clamp(1.35rem, 4svh, 2.1rem) clamp(1rem, 5vw, 2.5rem);
+    border: 1px solid #e2a8c3;
+    border-radius: var(--card-radius);
+    background: var(--pink);
+    box-shadow: 0 18px 34px -18px #3b1a2e45;
+    text-align: center;
+  }
+
+  .splash::before, .splash::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 3% 0;
+    border: 1px solid #321b2a26;
+    border-radius: var(--card-radius);
+    pointer-events: none;
+  }
+
+  .splash::before { background: var(--blue); transform: translateX(-8px) rotate(-2.2deg); }
+  .splash::after { background: var(--apricot); transform: translateX(8px) rotate(2.2deg); }
+
+  .cover-art {
+    display: block;
+    width: min(100%, clamp(7rem, 29svh, 13rem));
+    height: auto;
+  }
+
+  h1, h2 { font-family: var(--serif); text-wrap: balance; }
   p { text-wrap: pretty; }
-  h1 {
-    font-size: clamp(2.85rem, 6vw, 5.2rem);
-    line-height: 0.99;
-    letter-spacing: -0.052em;
+  #journal-title {
+    font-size: clamp(2.5rem, 1.7rem + 4vw, 3.8rem);
+    line-height: 0.97;
+    letter-spacing: -0.05em;
     font-weight: 500;
   }
 
-  h1 em { color: var(--strong); }
-  .hero-copy p { margin-block: 1.35rem 1.65rem; max-width: 36ch; color: #493944; }
+  #journal-title em { display: block; color: var(--strong); }
+  .cover p { max-width: 28ch; color: #52364a; line-height: 1.5; }
 
   .action {
     display: inline-flex;
@@ -205,49 +184,38 @@
     min-height: 44px;
     padding: 0.65rem 0.95rem;
     border: 1px solid var(--ink);
-    border-radius: 0.35rem;
+    border-radius: 0.6rem;
     background: var(--ink);
     color: #fffaf3;
     font: 600 0.875rem/1.2 'Geist Variable', system-ui, sans-serif;
     text-decoration: none;
     cursor: pointer;
+    transition: background-color 140ms ease;
   }
 
-  .hero-action { padding-inline-end: 0.83rem; }
-  .action:hover:not(:disabled) { background: var(--strong); }
-  .action:disabled { opacity: 0.55; cursor: default; }
+  .splash-action { border-radius: 999px; padding-inline: 1.1rem 0.95rem; }
 
-  .illustration {
+  .back {
+    gap: 0.45rem;
+    color: var(--strong);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  .info {
     display: grid;
-    place-items: center;
-    position: relative;
-    isolation: isolate;
-    min-width: 0;
+    justify-items: start;
+    gap: 1rem;
+    max-width: 54rem;
   }
-
-  .illustration::before, .illustration::after {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    width: 73%;
-    height: 61%;
-    bottom: 10%;
-    border: 1px solid #452d4122;
-    border-radius: 0.7rem;
-  }
-
-  .illustration::before { background: var(--yellow); transform: translateX(9%) rotate(9deg); }
-  .illustration::after { background: var(--lilac); transform: translateX(-8%) rotate(-7deg); }
-  .illustration img { display: block; width: min(100%, 25rem); height: auto; }
 
   .steps {
     display: grid;
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.08fr);
     gap: 0.65rem;
     padding: 0;
-    margin: 0.65rem 0 0;
+    margin: 0;
     list-style: none;
-    scroll-margin-top: 1rem;
   }
 
   .steps li {
@@ -257,11 +225,11 @@
     padding: 1rem 1.1rem;
     border: 1px solid var(--line);
     border-radius: 0.7rem;
-    background: var(--yellow);
+    background: var(--pink);
   }
 
-  .steps li:nth-child(2) { background: var(--lilac); }
-  .steps li:nth-child(3) { background: var(--green); }
+  .steps li:nth-child(2) { background: var(--blue); }
+  .steps li:nth-child(3) { background: var(--yellow); }
   .step-symbol {
     flex: 0 0 1.9rem;
     display: grid;
@@ -276,111 +244,69 @@
   .steps p { margin-top: 0.35rem; font-size: 0.875rem; line-height: 1.45; color: #4a3f44; }
 
   .demo {
+    --chat-height: clamp(16rem, calc(100dvh - 13rem - clamp(2rem, 6dvh, 4rem)), 41rem);
     display: grid;
-    grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.65fr);
-    align-items: start;
-    gap: clamp(2rem, 5vw, 4.5rem);
-    padding-block: clamp(3rem, 8vw, 6.25rem);
+    gap: 0.35rem;
+    width: min(100%, max(19rem, calc(var(--chat-height) * 0.75)));
   }
 
-  .demo-heading h2 {
+  .demo .back { justify-self: start; }
+  .demo-chat { block-size: var(--chat-height); container-type: inline-size; }
+  .demo-note { color: var(--quiet); font-size: 0.78rem; }
+
+  .panel-title {
     font-size: clamp(2.1rem, 4.2vw, 3.45rem);
     font-weight: 500;
     letter-spacing: -0.045em;
     line-height: 1.04;
   }
 
-  .demo-heading p { max-width: 34ch; color: var(--quiet); margin-top: 1rem; }
-
-  .demo-card {
-    border: 1px solid var(--line);
-    border-radius: 0.75rem;
-    background: #fffdfa;
-  }
-
-  .modes {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-    padding: 0.55rem;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .modes button, .example {
-    min-height: 44px;
-    padding: 0.45rem 0.75rem;
-    border: 0;
-    border-radius: 0.4rem;
-    background: transparent;
-    color: inherit;
-    font: 600 0.875rem/1.2 'Geist Variable', system-ui, sans-serif;
-    cursor: pointer;
-  }
-
-  .modes button[aria-pressed='true'] { background: var(--lilac); }
-  .modes button:hover:not([aria-pressed='true']) { background: var(--canvas); }
-
-  .demo-content {
-    display: grid;
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.85fr);
-    gap: 1rem;
-    padding: clamp(0.85rem, 2.5vw, 1.4rem);
-  }
-
-  form { display: grid; align-content: start; gap: 0.55rem; }
-  label { font-weight: 600; font-size: 0.875rem; }
-  .form-actions { gap: 0.25rem; }
-  .example { padding-inline: 0 0.45rem; }
-
-  textarea {
-    width: 100%;
-    min-height: 6rem;
-    resize: vertical;
-    padding: 0.65rem;
-    border: 1px solid #a68e8a;
-    border-radius: 0.4rem;
-    background: var(--canvas);
-    color: inherit;
-    font: inherit;
-  }
-
-  .paper {
-    background: var(--yellow);
-    border: 1px solid #e7dcb7;
-    border-radius: 0.45rem;
-    padding: 0.9rem;
-    overflow-wrap: anywhere;
-  }
-
-  .paper-full { grid-column: 1 / -1; }
-  .paper h3 { font-size: 1.2rem; line-height: 1.25; margin-bottom: 0.45rem; }
-  .paper p + p { margin-top: 0.65rem; }
-  .paper-preview { font-size: 0.875rem; }
-  .paper-preview strong { display: block; margin-bottom: 0.35rem; }
-
-  footer { border-top: 1px solid var(--line); }
+  footer.masthead { min-height: 3rem; justify-content: flex-end; color: var(--quiet); }
   footer a { gap: 0.35rem; }
 
-  :is(a, button, textarea):focus-visible { outline: 2px solid #734266; outline-offset: 3px; }
+  a:focus-visible { outline: 2px solid #734266; outline-offset: 3px; }
+
+  @media (hover: hover) and (pointer: fine) {
+    .masthead a:hover, .back:hover {
+      text-decoration: underline;
+      text-underline-offset: 0.2em;
+    }
+
+    .action:hover { background: var(--strong); }
+  }
 
   @media (prefers-reduced-motion: no-preference) {
-    .action { transition: background-color 140ms ease, transform 140ms ease; }
-    .action:active:not(:disabled) { transform: scale(0.96); }
+    .cover-art { animation: settle 280ms var(--ease-out) both; }
+    .panel:target :is(.demo-chat, .steps) { animation: settle 180ms var(--ease-out) both; }
+    .action { transition: background-color 140ms ease, transform 140ms var(--ease-out); }
+    .action:active { transform: scale(0.97); }
+
+    @keyframes settle {
+      from { opacity: 0.65; transform: translateY(5px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
   }
 
   @media (max-width: 53rem) {
     .frame { width: calc(100% - 2rem); }
-    .demo { grid-template-columns: 1fr; }
     .steps li { flex-direction: column; }
   }
 
   @media (max-width: 39rem) {
-    .masthead { min-height: 3.75rem; }
-    .hero, .steps, .demo-content { grid-template-columns: 1fr; }
-    .hero { gap: 1.6rem; padding: 1.45rem 1.1rem; }
-    h1 { font-size: clamp(2.35rem, 10.1vw, 3.6rem); max-width: 14ch; }
-    .illustration img { width: min(78%, 16rem); }
+    .masthead { min-height: 3.5rem; }
+    .steps { grid-template-columns: 1fr; }
     .steps li { flex-direction: row; }
+  }
+
+  @media (max-width: 23rem) {
+    .masthead { gap: 0 0.45rem; font-size: 0.8125rem; }
+    .brand { gap: 0.45rem; font-size: 1rem; }
+    .brand-icon { width: 1.75rem; height: 1.75rem; }
+  }
+
+  @media (max-height: 36rem) {
+    .cover { gap: 0.75rem; padding-block: 1.25rem; }
   }
 </style>
 
