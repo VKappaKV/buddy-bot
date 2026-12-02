@@ -1,0 +1,968 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Architettura di Buddy</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --void: #090c10;
+        --surface: #0e1319;
+        --card: #141b23;
+        --inner: #10161d;
+        --ink: #eef1f4;
+        --muted: #a8b4bf;
+        --line: #33414c;
+        --lime: #d6ff3f;
+        --cyan: #9addff;
+        --mint: #8be6bf;
+        --violet: #c7bbff;
+        --amber: #ffd38a;
+        --mono: 'Cascadia Mono', Consolas, ui-monospace, monospace;
+        font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+        background: var(--void);
+        color: var(--ink);
+      }
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-width: 0;
+      }
+      h1,
+      h2,
+      h3,
+      h4,
+      p {
+        margin: 0;
+      }
+      a {
+        color: inherit;
+      }
+      a:focus-visible,
+      summary:focus-visible {
+        outline: 2px solid var(--lime);
+        outline-offset: 3px;
+      }
+      .wrap {
+        width: min(1136px, calc(100% - 48px));
+        margin-inline: auto;
+      }
+      .mast {
+        border-bottom: 1px solid var(--line);
+        background: var(--surface);
+      }
+      .mast .wrap {
+        min-height: 62px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+      }
+      .brand {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        font-weight: 740;
+        text-decoration: none;
+      }
+      .brand::before {
+        content: '';
+        width: 11px;
+        height: 11px;
+        background: var(--lime);
+        border-radius: 3px;
+      }
+      .mast nav {
+        display: flex;
+        gap: 20px;
+        font-size: 0.86rem;
+      }
+      .mast nav a {
+        padding-block: 8px;
+        text-decoration: none;
+        color: var(--muted);
+      }
+      .mast nav a:hover,
+      .related a:hover {
+        color: var(--lime);
+      }
+      .intro {
+        padding: 55px 0 34px;
+      }
+      .date,
+      .lane,
+      .system-tag {
+        font: 600 0.72rem/1.3 var(--mono);
+        letter-spacing: 0.045em;
+        text-transform: uppercase;
+      }
+      .date {
+        color: var(--muted);
+        margin-block-end: 13px;
+      }
+      h1 {
+        font-size: clamp(2.35rem, 6.6vw, 4.6rem);
+        font-weight: 760;
+        line-height: 1.04;
+        letter-spacing: -0.061em;
+      }
+      .intro p:last-child {
+        color: var(--muted);
+        font-size: clamp(1rem, 2.1vw, 1.14rem);
+        line-height: 1.6;
+        margin-top: 15px;
+        max-width: 67ch;
+      }
+      h2 {
+        font-size: 1.28rem;
+        letter-spacing: -0.025em;
+      }
+      .system {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        padding: 24px;
+      }
+      .system h2 {
+        margin-bottom: 15px;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+      }
+      .node {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        justify-content: center;
+        min-height: 72px;
+        min-width: 0;
+        padding: 12px 15px;
+        background: var(--card);
+        color: var(--ink);
+        border: 1px solid var(--line);
+        border-radius: 11px;
+        text-decoration: none;
+      }
+      .node strong {
+        font-size: 0.99rem;
+        font-weight: 710;
+      }
+      .node span {
+        color: var(--muted);
+        font-size: 0.81rem;
+        line-height: 1.38;
+      }
+      .node:hover {
+        border-color: var(--signal, var(--lime));
+      }
+      .node strong::after {
+        content: ' ↗';
+        color: var(--signal, var(--lime));
+        font-size: 0.85em;
+      }
+      .wire {
+        height: 25px;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        align-items: stretch;
+      }
+      .wire i {
+        justify-self: center;
+        width: 0;
+        border-left: 1px solid var(--line);
+        position: relative;
+      }
+      .wire i::after {
+        content: '';
+        position: absolute;
+        bottom: 2px;
+        left: -4px;
+        width: 7px;
+        height: 7px;
+        border-right: 1px solid var(--muted);
+        border-bottom: 1px solid var(--muted);
+        transform: rotate(45deg);
+      }
+      .worker {
+        align-items: center;
+        text-align: center;
+        border-color: #64762e;
+        background: #1b2314;
+        padding-block: 13px;
+      }
+      .worker strong {
+        font-size: 1.14rem;
+        letter-spacing: -0.025em;
+      }
+      .worker span {
+        font-family: var(--mono);
+        letter-spacing: -0.02em;
+      }
+      .mint {
+        --signal: var(--mint);
+      }
+      .cyan {
+        --signal: var(--cyan);
+      }
+      .violet {
+        --signal: var(--violet);
+      }
+      .amber {
+        --signal: var(--amber);
+      }
+      .lime {
+        --signal: var(--lime);
+      }
+      .index {
+        padding-block: 38px 48px;
+      }
+      .index > p {
+        margin: 7px 0 16px;
+        color: var(--muted);
+        font-size: 0.88rem;
+        line-height: 1.55;
+      }
+      details.component {
+        border: 1px solid var(--line);
+        background: var(--surface);
+        border-radius: 12px;
+        margin-bottom: 9px;
+        scroll-margin-top: 16px;
+      }
+      details.component:target {
+        border-color: var(--signal);
+      }
+      details.component > summary {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) 27px;
+        align-items: baseline;
+        gap: 4px 13px;
+        cursor: pointer;
+        padding: 15px 19px;
+        border-radius: 12px;
+        list-style: none;
+      }
+      details.component > summary::-webkit-details-marker {
+        display: none;
+      }
+      details.component > summary:hover {
+        background: var(--card);
+      }
+      .lane {
+        grid-column: 1/3;
+        color: var(--signal);
+      }
+      .component > summary h3 {
+        font-size: 1.03rem;
+        font-weight: 720;
+        letter-spacing: -0.014em;
+      }
+      .lead {
+        color: var(--muted);
+        font-size: 0.84rem;
+        line-height: 1.4;
+      }
+      .toggle {
+        grid-column: 3;
+        grid-row: 1/3;
+        align-self: center;
+        width: 27px;
+        height: 27px;
+        display: grid;
+        place-items: center;
+        flex: 0 0 auto;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        color: var(--signal);
+      }
+      .toggle::before {
+        content: '+';
+        font: 500 1.15rem/1 var(--mono);
+      }
+      .component[open] > summary .toggle::before {
+        content: '−';
+      }
+      .body {
+        border-top: 1px solid var(--line);
+        padding: 16px 19px 18px;
+      }
+      .steps {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        list-style: none;
+        gap: 7px;
+        padding: 0;
+        margin: 0 0 14px;
+        font: inherit;
+      }
+      .steps li {
+        font-size: 0.76rem;
+        font-family: var(--mono);
+        display: flex;
+        gap: 7px;
+        align-items: center;
+        color: var(--signal);
+      }
+      .steps li:not(:last-child)::after {
+        content: '→';
+        color: var(--muted);
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .fact {
+        min-width: 0;
+        background: var(--inner);
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        padding: 13px;
+      }
+      .fact h4 {
+        font-size: 0.86rem;
+        margin-bottom: 6px;
+        font-weight: 720;
+      }
+      .fact p,
+      .status {
+        font-size: 0.84rem;
+        color: var(--muted);
+        line-height: 1.56;
+      }
+      code {
+        font-family: var(--mono);
+        color: var(--ink);
+        font-size: 0.9em;
+        overflow-wrap: anywhere;
+      }
+      .status {
+        padding-left: 11px;
+        border-left: 2px solid var(--signal);
+        margin-top: 13px;
+      }
+      .file-list {
+        margin-top: 14px;
+        font-size: 0.81rem;
+      }
+      .file-list summary {
+        cursor: pointer;
+        width: fit-content;
+        color: var(--muted);
+        padding: 4px 0;
+      }
+      .file-list ul {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 18px;
+        margin: 5px 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      .related {
+        display: flex;
+        gap: 9px 16px;
+        flex-wrap: wrap;
+        margin-top: 13px;
+        font-size: 0.8rem;
+      }
+      .related a {
+        text-underline-offset: 3px;
+        color: var(--muted);
+      }
+      .related span {
+        color: var(--signal);
+      }
+      footer {
+        border-top: 1px solid var(--line);
+        padding: 15px 0 25px;
+        color: var(--muted);
+        font-size: 0.83rem;
+      }
+      footer .wrap {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      footer a {
+        text-underline-offset: 3px;
+      }
+      @media (max-width: 760px) {
+        .wrap {
+          width: min(100% - 28px, 1136px);
+        }
+        .intro {
+          padding-top: 39px;
+        }
+        details.component > summary {
+          grid-template-columns: minmax(0, 1fr) 27px;
+        }
+        .component > summary > :is(.lane, h3, .lead) {
+          grid-column: 1;
+        }
+        .component > summary > .toggle {
+          grid-column: 2;
+          grid-row: 1 / 4;
+        }
+        .cards {
+          grid-template-columns: 1fr;
+        }
+        .fact {
+          padding: 11px 12px;
+        }
+        .system {
+          padding: 14px;
+        }
+        .row {
+          gap: 6px;
+        }
+        .node {
+          padding: 9px 8px;
+          min-height: 78px;
+        }
+        .node strong {
+          font-size: 0.85rem;
+        }
+        .node span {
+          font-size: 0.71rem;
+        }
+      }
+      @media (max-width: 380px) {
+        .mast nav {
+          gap: 9px;
+        }
+        .node strong {
+          font-size: 0.73rem;
+        }
+        .node span {
+          font-size: 0.66rem;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="mast" id="inizio">
+      <div class="wrap">
+        <a class="brand" href="#inizio">Buddy</a>
+        <nav aria-label="Navigazione della mappa">
+          <a href="#mappa">Panoramica</a><a href="#componenti">Componenti</a>
+        </nav>
+      </div>
+    </header>
+    <main class="wrap">
+      <section class="intro" aria-labelledby="titolo">
+        <p class="date">Stato del progetto · 1 dicembre 2026</p>
+        <h1 id="titolo">Architettura di Buddy</h1>
+        <p>
+          Telegram è la porta d’ingresso. Un Worker Cloudflare coordina diario, vocali, promemoria e
+          integrazioni. D1 conserva lo stato da riprendere tra un’esecuzione e l’altra.
+        </p>
+      </section>
+      <section class="system" id="mappa" aria-labelledby="mappa-titolo">
+        <h2 id="mappa-titolo">Vista d’insieme</h2>
+        <div class="row">
+          <a class="node mint" href="#telegram"><strong>Telegram</strong><span>Chat e Mini App</span></a>
+          <a class="node violet" href="#integrazioni"
+            ><strong>GitHub e Linear</strong><span>OAuth e webhook</span></a
+          >
+          <a class="node amber" href="#runtime"><strong>Cron</strong><span>Lavori pianificati</span></a>
+        </div>
+        <div class="wire" aria-hidden="true"><i></i><i></i><i></i></div>
+        <a class="node worker lime" href="#runtime"
+          ><strong>Worker Cloudflare</strong><span>fetch() · queue() · scheduled()</span></a
+        >
+        <div class="wire" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="row">
+          <a class="node cyan" href="#dati"><strong>D1</strong><span>Diario, revisioni e stato</span></a>
+          <a class="node cyan" href="#vocali"
+            ><strong>Coda e Workers AI</strong><span>Riferimenti e trascrizione</span></a
+          >
+          <a class="node mint" href="#diario"
+            ><strong>Generatore testuale</strong><span>Chiusura del diario</span></a
+          >
+        </div>
+      </section>
+      <section class="index" id="componenti" aria-labelledby="componenti-titolo">
+        <h2 id="componenti-titolo">Esplora i componenti</h2>
+        <p>
+          Seleziona un blocco nella mappa o aprilo qui per vedere flusso, responsabilità e file di
+          riferimento.
+        </p>
+
+        <details class="component mint" id="telegram">
+          <summary>
+            <span class="lane">Interfaccia</span>
+            <h3>Telegram</h3>
+            <span class="lead">Chat privata, messaggi, comandi e Mini App.</span>
+            <span class="toggle" aria-hidden="true"></span>
+          </summary>
+          <div class="body">
+            <ol class="steps" aria-label="Flusso">
+              <li>Messaggio o comando</li>
+              <li>Webhook verificato</li>
+              <li>Chat SDK</li>
+              <li>Funzione Buddy</li>
+            </ol>
+            <div class="cards">
+              <section class="fact">
+                <h4>Chi può accedere</h4>
+                <p>
+                  Il Worker verifica il segreto del webhook e identifica il proprietario associato. I comandi
+                  personali sono riservati alla sua chat privata.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Cosa arriva al bot</h4>
+                <p>
+                  Il testo entra nel diario. Il vocale segue il percorso di trascrizione. I comandi leggono o
+                  aggiornano diario, promemoria, obiettivi e integrazioni.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Dove compare la Mini App</h4>
+                <p>
+                  Il comando <code>/collega</code> apre la Mini App per avviare l’autorizzazione del servizio
+                  scelto. La chat resta il punto di accesso per consultare lo stato e le evidenze.
+                </p>
+              </section>
+            </div>
+
+            <details class="file-list">
+              <summary>File di riferimento</summary>
+              <ul>
+                <li><code>src/worker.ts</code></li>
+                <li><code>src/capture.ts</code></li>
+                <li><code>src/integration-mini-app.ts</code></li>
+              </ul>
+            </details>
+            <nav class="related" aria-label="Collegamenti da Telegram">
+              <a href="#vocali">Percorso del vocale <span aria-hidden="true">↗</span></a
+              ><a href="#integrazioni">Autorizzazione e import <span aria-hidden="true">↗</span></a>
+            </nav>
+          </div>
+        </details>
+        <details class="component lime" id="runtime">
+          <summary>
+            <span class="lane">Orchestrazione</span>
+            <h3>Worker Cloudflare</h3>
+            <span class="lead">Tre ingressi eseguono il codice del backend.</span>
+            <span class="toggle" aria-hidden="true"></span>
+          </summary>
+          <div class="body">
+            <ol class="steps" aria-label="Flusso">
+              <li>fetch()</li>
+              <li>queue()</li>
+              <li>scheduled()</li>
+            </ol>
+            <div class="cards">
+              <section class="fact">
+                <h4>Richieste HTTP</h4>
+                <p>
+                  <code>fetch()</code> instrada i webhook di Telegram e dei provider, serve la Mini App e
+                  gestisce i callback OAuth.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Messaggi in coda</h4>
+                <p>
+                  <code>queue()</code> riceve i riferimenti dei vocali, controlla il proprietario e governa
+                  conferma, ritentativo e rinvio per quota.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Lavori pianificati</h4>
+                <p>
+                  <code>scheduled()</code> fa partire promemoria, chiusura del diario, import delle evidenze e
+                  recupero dei vocali differiti. Gli stage ospitati dichiarano un trigger ogni minuto.
+                </p>
+              </section>
+            </div>
+
+            <details class="file-list">
+              <summary>File di riferimento</summary>
+              <ul>
+                <li><code>src/worker.ts</code></li>
+                <li><code>alchemy.run.ts</code></li>
+              </ul>
+            </details>
+            <nav class="related" aria-label="Collegamenti da Worker Cloudflare">
+              <a href="#dati">Stato durevole <span aria-hidden="true">↗</span></a
+              ><a href="#ambienti">Ambienti di esecuzione <span aria-hidden="true">↗</span></a>
+            </nav>
+          </div>
+        </details>
+        <details class="component cyan" id="vocali">
+          <summary>
+            <span class="lane">Acquisizione</span>
+            <h3>Vocali e trascrizione</h3>
+            <span class="lead">Coda per i riferimenti, audio elaborato in memoria.</span>
+            <span class="toggle" aria-hidden="true"></span>
+          </summary>
+          <div class="body">
+            <ol class="steps" aria-label="Flusso">
+              <li>Telegram invia il riferimento</li>
+              <li>VoiceJobs</li>
+              <li>Download e Whisper</li>
+              <li>Testo in D1</li>
+              <li>Conferma in chat</li>
+            </ol>
+            <div class="cards">
+              <section class="fact">
+                <h4>Messaggio e file</h4>
+                <p>
+                  La coda conserva il riferimento al file Telegram, con ID, data originale e didascalia. Il
+                  Worker rilegge l’audio quando processa il lavoro. Il limite configurato è 1 MiB.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Errore o quota</h4>
+                <p>
+                  Gli errori temporanei usano i ritentativi della coda, con una coda degli errori per i lavori
+                  esauriti. A quota giornaliera esaurita, D1 conserva il riferimento e il cron lo riprende
+                  dopo il rinnovo.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Consegna durevole</h4>
+                <p>
+                  La voce trascritta confluisce nello stesso diario del testo. La conferma in chat segue il
+                  salvataggio. In caso di rinvio la coda viene confermata dopo avere conservato il riferimento
+                  necessario per ripartire.
+                </p>
+              </section>
+            </div>
+
+            <details class="file-list">
+              <summary>File di riferimento</summary>
+              <ul>
+                <li><code>src/voice-job.ts</code></li>
+                <li><code>src/transcription.ts</code></li>
+                <li><code>src/voice-deferred-store.ts</code></li>
+                <li><code>migrations/0016_voice_deferred.sql</code></li>
+              </ul>
+            </details>
+            <nav class="related" aria-label="Collegamenti da Vocali e trascrizione">
+              <a href="#diario">Come entra nel diario <span aria-hidden="true">↗</span></a
+              ><a href="#dati">Cosa resta in D1 <span aria-hidden="true">↗</span></a>
+            </nav>
+          </div>
+        </details>
+        <details class="component mint" id="diario">
+          <summary>
+            <span class="lane">Dati derivati</span>
+            <h3>Diario, chiusura e report</h3>
+            <span class="lead">Dalle annotazioni originali alle revisioni giornaliere e periodiche.</span>
+            <span class="toggle" aria-hidden="true"></span>
+          </summary>
+          <div class="body">
+            <ol class="steps" aria-label="Flusso">
+              <li>Annotazione in D1</li>
+              <li>Versione del giorno</li>
+              <li>Cron e generatore</li>
+              <li>Nota finalizzata</li>
+              <li>Report di periodo</li>
+            </ol>
+            <div class="cards">
+              <section class="fact">
+                <h4>Acquisizione</h4>
+                <p>
+                  Buddy usa l’ora del messaggio e il fuso del diario per assegnare il giorno.
+                  <code>/oggi</code> legge le annotazioni. <code>/correggi</code> registra la modifica e rende
+                  il giorno da ricalcolare.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Chiusura giornaliera</h4>
+                <p>
+                  Il cron prende la versione del giorno chiuso, chiede le considerazioni al servizio
+                  <code>DAILY_SUMMARIZER</code> e salva una revisione solo se le fonti sono ancora correnti.
+                  Una pausa del provider rinvia la chiusura e lascia le annotazioni disponibili.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Report</h4>
+                <p>
+                  <code>/giorno</code> mostra la nota finalizzata. <code>/settimana</code> e
+                  <code>/mese</code> derivano dalle revisioni giornaliere e conservano le versioni delle
+                  fonti. Una correzione può produrre una nuova revisione del report.
+                </p>
+              </section>
+            </div>
+            <p class="status">
+              La chiusura e i report sono verificati localmente con un servizio simulato. Il collegamento di
+              un generatore autorizzato per il Worker ospitato resta da verificare.
+            </p>
+            <details class="file-list">
+              <summary>File di riferimento</summary>
+              <ul>
+                <li><code>src/capture.ts</code></li>
+                <li><code>src/diary-correction.ts</code></li>
+                <li><code>src/daily-finalization.ts</code></li>
+                <li><code>src/daily-summarizer-gate.ts</code></li>
+                <li><code>src/period-report-store.ts</code></li>
+              </ul>
+            </details>
+            <nav class="related" aria-label="Collegamenti da Diario, chiusura e report">
+              <a href="#dati">Tabelle delle revisioni <span aria-hidden="true">↗</span></a
+              ><a href="#ambienti">Stato del provider ospitato <span aria-hidden="true">↗</span></a>
+            </nav>
+          </div>
+        </details>
+        <details class="component amber" id="pianificazione">
+          <summary>
+            <span class="lane">Comandi e cron</span>
+            <h3>Obiettivi e promemoria</h3>
+            <span class="lead">Obiettivi gestiti in chat e invii secondo la pianificazione.</span>
+            <span class="toggle" aria-hidden="true"></span>
+          </summary>
+          <div class="body">
+            <ol class="steps" aria-label="Flusso">
+              <li>Comando privato</li>
+              <li>Impostazioni o obiettivo in D1</li>
+              <li>Risposta o invio pianificato</li>
+            </ol>
+            <div class="cards">
+              <section class="fact">
+                <h4>Obiettivi</h4>
+                <p>
+                  <code>/obiettivi</code> gestisce obiettivi qualitativi o numerici, progetti, avanzamento ed
+                  evidenze. Il salvataggio usa revisioni e il completamento richiede un comando esplicito.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Promemoria</h4>
+                <p>
+                  <code>/promemoria</code> configura giorni, orari e fuso. Il proprietario può mettere in
+                  pausa, sostituire gli orari di oggi o rinviare la singola occorrenza.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Invio del cron</h4>
+                <p>
+                  Prima di inviare, il cron registra l’occorrenza in D1. Questa ricevuta protegge dai doppioni
+                  e mantiene distinti esiti certi e incerti. Gli orari già scaduti vengono saltati.
+                </p>
+              </section>
+            </div>
+
+            <details class="file-list">
+              <summary>File di riferimento</summary>
+              <ul>
+                <li><code>src/goal-command.ts</code></li>
+                <li><code>src/goal-store.ts</code></li>
+                <li><code>src/reminder-command.ts</code></li>
+                <li><code>src/reminder-dispatch.ts</code></li>
+                <li><code>src/reminder-store.ts</code></li>
+              </ul>
+            </details>
+            <nav class="related" aria-label="Collegamenti da Obiettivi e promemoria">
+              <a href="#dati">Impostazioni e ricevute <span aria-hidden="true">↗</span></a
+              ><a href="#ambienti">Ripristino del pilota <span aria-hidden="true">↗</span></a>
+            </nav>
+          </div>
+        </details>
+        <details class="component violet" id="integrazioni">
+          <summary>
+            <span class="lane">Servizi esterni</span>
+            <h3>GitHub, Linear ed evidenze</h3>
+            <span class="lead">Autorizzazione, risorse selezionate e attività attribuite.</span>
+            <span class="toggle" aria-hidden="true"></span>
+          </summary>
+          <div class="body">
+            <ol class="steps" aria-label="Flusso">
+              <li>/collega</li>
+              <li>Mini App e browser</li>
+              <li>OAuth del provider</li>
+              <li>Risorse selezionate</li>
+              <li>Evidenze in D1</li>
+            </ol>
+            <div class="cards">
+              <section class="fact">
+                <h4>Identità e credenziali</h4>
+                <p>
+                  La Mini App avvia uno scambio monouso. Il browser riscatta il passaggio, quindi il callback
+                  OAuth verifica la sessione e l’identità. Le credenziali sono cifrate in D1. Il rinnovo
+                  Linear usa una lease e una revisione.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Da dove arrivano gli eventi</h4>
+                <p>
+                  Il webhook GitHub segnala al Worker che ci sono dati da rileggere. Il webhook Linear può
+                  fornire un evento con attore. Il cron importa pagine delle risorse selezionate, con cursori
+                  e deduplicazione.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Cosa vede l’utente</h4>
+                <p>
+                  <code>/evidenze</code> distingue attività attribuite al proprietario e contesto, e mostra la
+                  copertura. <code>/risorse</code> e <code>/segui</code> gestiscono la selezione.
+                  <code>/scollega</code> disabilita l’accesso locale.
+                </p>
+              </section>
+            </div>
+            <p class="status">
+              Le prove locali usano provider simulati. Il percorso su dispositivi e app reali resta parte del
+              collaudo.
+            </p>
+            <details class="file-list">
+              <summary>File di riferimento</summary>
+              <ul>
+                <li><code>src/integration-authorization.ts</code></li>
+                <li><code>src/integration-grant-store.ts</code></li>
+                <li><code>src/integration-evidence-webhook.ts</code></li>
+                <li><code>src/integration-evidence-import.ts</code></li>
+                <li><code>src/integration-evidence-store.ts</code></li>
+              </ul>
+            </details>
+            <nav class="related" aria-label="Collegamenti da GitHub, Linear ed evidenze">
+              <a href="#telegram">Comandi e Mini App <span aria-hidden="true">↗</span></a
+              ><a href="#dati">Credenziali, cursori ed eventi <span aria-hidden="true">↗</span></a>
+            </nav>
+          </div>
+        </details>
+        <details class="component cyan" id="dati">
+          <summary>
+            <span class="lane">Persistenza</span>
+            <h3>D1 e stato durevole</h3>
+            <span class="lead">Un database con gruppi di tabelle per le diverse responsabilità.</span>
+            <span class="toggle" aria-hidden="true"></span>
+          </summary>
+          <div class="body">
+            <div class="cards">
+              <section class="fact">
+                <h4>Annotazioni e revisioni</h4>
+                <p>
+                  <code>diary</code> conserva le annotazioni. <code>diary_corrections</code> conserva le
+                  correzioni. <code>daily_note_days</code>, <code>daily_note_revisions</code> e
+                  <code>period_report_revisions</code> tengono stato e versioni delle viste derivate.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Pianificazione e lavoro in attesa</h4>
+                <p>
+                  <code>goals</code> e <code>goal_mutations</code> tengono obiettivi e mutazioni. Le tabelle
+                  <code>reminder_*</code> registrano impostazioni, modifiche e invii.
+                  <code>voice_deferred_jobs</code> e <code>voice_quota_waits</code> conservano riferimenti e
+                  attese.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Integrazioni</h4>
+                <p>
+                  <code>integration_connections</code> conserva associazioni e credenziali cifrate. Le altre
+                  tabelle registrano autorizzazioni monouso, risorse selezionate, cursori, eventi e
+                  provenienza.
+                </p>
+              </section>
+            </div>
+            <p class="status">
+              Per il ripristino si usa un D1 di staging separato. Il runbook include la riconciliazione delle
+              cancellazioni e la riattivazione esplicita delle integrazioni.
+            </p>
+            <details class="file-list">
+              <summary>File di riferimento</summary>
+              <ul>
+                <li><code>migrations/0001_diary.sql</code></li>
+                <li><code>migrations/0006_daily_notes.sql</code></li>
+                <li><code>migrations/0014_integration_evidence.sql</code></li>
+                <li><code>docs/pilot-recovery.md</code></li>
+              </ul>
+            </details>
+            <nav class="related" aria-label="Collegamenti da D1 e stato durevole">
+              <a href="#ambienti">Backup e collaudo <span aria-hidden="true">↗</span></a>
+            </nav>
+          </div>
+        </details>
+        <details class="component amber" id="ambienti">
+          <summary>
+            <span class="lane">Infrastruttura</span>
+            <h3>Ambienti, prove e operazioni</h3>
+            <span class="lead">Alchemy dichiara gli stage e le loro risorse.</span>
+            <span class="toggle" aria-hidden="true"></span>
+          </summary>
+          <div class="body">
+            <div class="cards">
+              <section class="fact">
+                <h4>Sviluppo locale</h4>
+                <p>
+                  Alchemy avvia il Worker. Miniflare permette di esercitare D1, webhook e callback, cron, coda
+                  e guasti simulati. La landing Svelte è un sito statico separato.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Pilota privato</h4>
+                <p>
+                  <code>buddy-pilot</code> dichiara Worker, D1, coda vocale con coda degli errori e trigger
+                  cron. Il servizio di generazione testuale è una dipendenza esplicita del Worker.
+                </p>
+              </section>
+              <section class="fact">
+                <h4>Stage per i guasti</h4>
+                <p>
+                  <code>buddy-pilot-faults</code> ha un bot dedicato e collega al Worker un servizio privato
+                  di prova. Il servizio può simulare disponibilità, indisponibilità e quota vocale esaurita.
+                </p>
+              </section>
+            </div>
+            <p class="status">
+              Il via libera per l’anteprima è arrivato. L’ultimo piano letto nella chat principale si è
+              fermato perché il profilo Alchemy non aveva Cloudflare configurato. Restano ripristino ospitato,
+              collaudo da telefono e pilota.
+            </p>
+            <details class="file-list">
+              <summary>File di riferimento</summary>
+              <ul>
+                <li><code>alchemy.run.ts</code></li>
+                <li><code>src/pilot-fault-provider.ts</code></li>
+                <li><code>test/scheduled-diary.test.ts</code></li>
+                <li><code>test/backup-restore.test.ts</code></li>
+                <li><code>docs/pilot-validation.md</code></li>
+              </ul>
+            </details>
+            <nav class="related" aria-label="Collegamenti da Ambienti, prove e operazioni">
+              <a href="#runtime">Ingressi del Worker <span aria-hidden="true">↗</span></a
+              ><a href="#dati">Cosa ripristinare <span aria-hidden="true">↗</span></a>
+            </nav>
+          </div>
+        </details>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap">
+        <span>Vista ricavata dal codice e dalla configurazione del progetto Buddy.</span>
+        <a href="https://trello.com/c/XoGtpwma">Roadmap Trello ↗</a>
+      </div>
+    </footer>
+    <script>
+      function revealComponent() {
+        const fragment = window.location.hash.slice(1);
+        const component = document.getElementById(fragment);
+        if (!(component instanceof HTMLDetailsElement)) return;
+        component.open = true;
+        component.scrollIntoView({ block: 'start' });
+      }
+      window.addEventListener('hashchange', revealComponent);
+      document.querySelectorAll('a[href^="#"]').forEach((link) => {
+        link.addEventListener('click', () => {
+          if (link.hash === window.location.hash) revealComponent();
+        });
+      });
+      revealComponent();
+    </script>
+  </body>
+</html>

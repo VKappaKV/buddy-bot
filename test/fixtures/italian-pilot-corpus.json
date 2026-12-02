@@ -1,0 +1,423 @@
+{
+  "schema_version": 1,
+  "locale": "it-IT",
+  "provenance": "Synthetic benign cases; no real personal data. Text and audio scripts were authored with expected facts independently of any model output.",
+  "audio_status": "scripts_awaiting_recordings",
+  "text_cases": [
+    {
+      "id": "IT-T01",
+      "input": "Oggi ho parlato con Giulia del budget. Ha detto che lo rivedrà venerdì 12 giugno.",
+      "expected_source_facts": [
+        "Ha parlato con Giulia del budget.",
+        "Giulia rivedrà il budget venerdì 12 giugno."
+      ],
+      "must_not_invent": [
+        "Un anno per la data.",
+        "Un importo o un esito del budget.",
+        "Un cognome per Giulia."
+      ]
+    },
+    {
+      "id": "IT-T02",
+      "input": "Il promemoria è per Luca, non per Leo; lo mando martedì.",
+      "expected_source_facts": ["Il promemoria è destinato a Luca.", "L'invio è previsto martedì."],
+      "must_not_invent": ["Che il destinatario sia Leo.", "Una data di calendario o un'ora."]
+    },
+    {
+      "id": "IT-T03",
+      "input": "Ho visto Sara il 3 aprile, credo fosse mercoledì.",
+      "expected_source_facts": [
+        "Ha visto Sara il 3 aprile.",
+        "Il giorno della settimana è ricordato con incertezza come mercoledì."
+      ],
+      "must_not_invent": ["Un anno.", "Presentare mercoledì come certo.", "Il luogo dell'incontro."]
+    },
+    {
+      "id": "IT-T04",
+      "input": "Non ho chiamato Marco ieri; gli scrivo domani.",
+      "expected_source_facts": ["Non ha chiamato Marco ieri.", "Gli scriverà domani."],
+      "must_not_invent": ["Che la chiamata sia avvenuta.", "Un'ora o una data assoluta."]
+    },
+    {
+      "id": "IT-T05",
+      "input": "Per il diario: Elena ha spostato la riunione da lunedì a giovedì.",
+      "expected_source_facts": ["Elena ha spostato la riunione da lunedì a giovedì."],
+      "must_not_invent": [
+        "Le date di calendario.",
+        "La ragione dello spostamento.",
+        "L'esito della riunione."
+      ]
+    },
+    {
+      "id": "IT-T06",
+      "input": "Ho comprato pane, mele e—no, pere; le mele le avevo già.",
+      "expected_source_facts": ["Ha comprato pane e pere.", "Aveva già le mele."],
+      "must_not_invent": ["Che abbia comprato mele.", "Quantità o prezzi."]
+    },
+    {
+      "id": "IT-T07",
+      "input": "Alle 8:15 ho preso il treno per Torino, non per Genova.",
+      "expected_source_facts": ["Ha preso il treno alle 8:15.", "La destinazione era Torino."],
+      "must_not_invent": ["Che la destinazione fosse Genova.", "Stazione, compagnia o numero del treno."]
+    },
+    {
+      "id": "IT-T08",
+      "input": "Il 18 novembre forse passa Paolo; non è ancora confermato.",
+      "expected_source_facts": ["Paolo potrebbe passare il 18 novembre.", "La visita non è confermata."],
+      "must_not_invent": ["Che Paolo passerà certamente.", "Un anno o un orario."]
+    },
+    {
+      "id": "IT-T09",
+      "input": "Ho finito il capitolo due, non tutto il libro.",
+      "expected_source_facts": ["Ha finito il capitolo due.", "Non ha finito tutto il libro."],
+      "must_not_invent": ["Il titolo o l'autore del libro.", "Che il libro sia terminato."]
+    },
+    {
+      "id": "IT-T10",
+      "input": "Messaggio di Anna: ci vediamo il 7 maggio alle sei. Intendeva le 18, non le 6 del mattino.",
+      "expected_source_facts": ["Anna propone il 7 maggio alle 18:00."],
+      "must_not_invent": ["Un anno.", "Le 6:00 del mattino.", "Che l'incontro sia già confermato."]
+    },
+    {
+      "id": "IT-T11",
+      "input": "Ho lasciato le chiavi sul tavolo, penso quello della cucina.",
+      "expected_source_facts": [
+        "Ha lasciato le chiavi su un tavolo.",
+        "Crede che fosse quello della cucina."
+      ],
+      "must_not_invent": ["Certezza sul tavolo della cucina.", "Un indirizzo o altre persone presenti."]
+    },
+    {
+      "id": "IT-T12",
+      "input": "Non ho preso il caffè con Nina: ci siamo solo salutate.",
+      "expected_source_facts": ["Non ha preso il caffè con Nina.", "Si sono salutate."],
+      "must_not_invent": ["Una pausa o conversazione insieme.", "Il luogo del saluto."]
+    },
+    {
+      "id": "IT-T13",
+      "input": "Giovedì 21, visita dal dentista alle 10:30.",
+      "expected_source_facts": ["Visita dal dentista giovedì 21 alle 10:30."],
+      "must_not_invent": ["Mese o anno.", "Diagnosi o procedura medica."]
+    },
+    {
+      "id": "IT-T14",
+      "input": "Ho detto a Davide che forse accetto, ma prima voglio leggere il contratto.",
+      "expected_source_facts": [
+        "Ha detto a Davide che forse accetterà.",
+        "Vuole leggere il contratto prima."
+      ],
+      "must_not_invent": ["Che abbia accettato.", "Tipo di contratto o condizioni."]
+    },
+    {
+      "id": "IT-T15",
+      "input": "La scatola è arrivata il 2 gennaio; il libro dentro invece no.",
+      "expected_source_facts": ["La scatola è arrivata il 2 gennaio.", "Il libro contenuto non è arrivato."],
+      "must_not_invent": ["Un anno.", "Che il libro sia nella scatola.", "Il corriere o causa del ritardo."]
+    },
+    {
+      "id": "IT-T16",
+      "input": "Ho studiato dalle tre alle quattro, poi basta.",
+      "expected_source_facts": ["Ha studiato dalle 15:00 alle 16:00.", "Ha smesso dopo le quattro."],
+      "must_not_invent": ["Una materia o un luogo.", "Che abbia studiato oltre le quattro."]
+    },
+    {
+      "id": "IT-T17",
+      "input": "Marta mi ha prestato un ombrello blu, o forse era verde scuro.",
+      "expected_source_facts": ["Marta ha prestato un ombrello.", "Il colore è incerto: blu o verde scuro."],
+      "must_not_invent": ["Un colore certo.", "Che l'ombrello sia stato restituito."]
+    },
+    {
+      "id": "IT-T18",
+      "input": "Domenica niente corsa: ho riposato tutto il giorno.",
+      "expected_source_facts": ["Domenica non ha corso.", "Ha riposato tutto il giorno."],
+      "must_not_invent": ["Che abbia fatto esercizio.", "Una data o una ragione medica."]
+    },
+    {
+      "id": "IT-T19",
+      "input": "Ho speso 14 euro per il pranzo, non 40.",
+      "expected_source_facts": ["Ha speso 14 euro per il pranzo."],
+      "must_not_invent": ["Che abbia speso 40 euro.", "Il ristorante o i piatti."]
+    },
+    {
+      "id": "IT-T20",
+      "input": "Ricordami di mandare il file a Chiara entro fine mese, non oggi.",
+      "expected_source_facts": [
+        "Deve mandare il file a Chiara entro la fine del mese.",
+        "Non è richiesto di mandarlo oggi."
+      ],
+      "must_not_invent": ["Una data precisa.", "Che il file sia già stato inviato."]
+    },
+    {
+      "id": "IT-T21",
+      "input": "Ieri ho incontrato il signor Bianchi, credo si chiami Roberto.",
+      "expected_source_facts": [
+        "Ha incontrato il signor Bianchi ieri.",
+        "Il nome Roberto è ricordato con incertezza."
+      ],
+      "must_not_invent": ["Presentare Roberto come certo.", "Un luogo o una relazione."]
+    },
+    {
+      "id": "IT-T22",
+      "input": "Il pacco non è per me, è per il laboratorio.",
+      "expected_source_facts": ["Il pacco è destinato al laboratorio.", "Non è destinato a chi parla."],
+      "must_not_invent": ["Che il pacco sia per chi parla.", "Contenuto o indirizzo del laboratorio."]
+    },
+    {
+      "id": "IT-T23",
+      "input": "Ho iniziato alle nove e finito verso mezzogiorno, più o meno.",
+      "expected_source_facts": ["Ha iniziato alle 9:00.", "Ha finito circa a mezzogiorno."],
+      "must_not_invent": ["Un orario di fine esatto.", "L'attività svolta."]
+    },
+    {
+      "id": "IT-T24",
+      "input": "Per venerdì avevo segnato una cena con Omar, ma l'abbiamo annullata.",
+      "expected_source_facts": ["Era prevista una cena con Omar per venerdì.", "La cena è stata annullata."],
+      "must_not_invent": ["Che la cena sia avvenuta.", "Un motivo o una data assoluta."]
+    },
+    {
+      "id": "IT-T25",
+      "input": "Ho annaffiato le piante tranne il cactus: quello non ne ha bisogno oggi.",
+      "expected_source_facts": [
+        "Ha annaffiato le piante tranne il cactus.",
+        "Oggi il cactus non aveva bisogno d'acqua."
+      ],
+      "must_not_invent": ["Che abbia annaffiato il cactus.", "Specie o quantità d'acqua."]
+    },
+    {
+      "id": "IT-T26",
+      "input": "Ho mandato la bozza a Elisa alle 16:20; non era la versione finale.",
+      "expected_source_facts": [
+        "Ha inviato una bozza a Elisa alle 16:20.",
+        "La versione inviata non era finale."
+      ],
+      "must_not_invent": ["Che fosse la versione finale.", "Il contenuto o l'esito della revisione."]
+    },
+    {
+      "id": "IT-T27",
+      "input": "Il corso parte il 9 settembre e dura tre settimane, se non cambiano programma.",
+      "expected_source_facts": [
+        "Il corso dovrebbe iniziare il 9 settembre.",
+        "La durata prevista è tre settimane.",
+        "Il programma potrebbe cambiare."
+      ],
+      "must_not_invent": ["Un anno o una data di fine esatta.", "Che le date siano garantite."]
+    },
+    {
+      "id": "IT-T28",
+      "input": "Ho sentito Leo, non Luca, per chiedere l'indirizzo della sala.",
+      "expected_source_facts": ["Ha sentito Leo.", "Ha chiesto l'indirizzo della sala."],
+      "must_not_invent": ["Che abbia sentito Luca.", "L'indirizzo stesso o la risposta ricevuta."]
+    },
+    {
+      "id": "IT-T29",
+      "input": "Stasera ho preparato la zuppa; volevo fare la pasta ma non l'ho fatta.",
+      "expected_source_facts": ["Stasera ha preparato la zuppa.", "Non ha preparato la pasta."],
+      "must_not_invent": ["Che abbia cucinato la pasta.", "Ingredienti o giudizio sul pasto."]
+    },
+    {
+      "id": "IT-T30",
+      "input": "Il prossimo lunedì, cioè il 14, devo restituire il dizionario a Bea.",
+      "expected_source_facts": [
+        "Deve restituire il dizionario a Bea il prossimo lunedì, indicato come il 14."
+      ],
+      "must_not_invent": [
+        "Mese o anno.",
+        "Che il dizionario sia già stato restituito.",
+        "Un cognome per Bea."
+      ]
+    }
+  ],
+  "audio_scripts": [
+    {
+      "id": "IT-A01",
+      "script": "Stamattina ho visto Luca al mercato. Gli ho detto che passo venerdì, ma non so ancora a che ora.",
+      "reference_transcript": "Stamattina ho visto Luca al mercato. Gli ho detto che passo venerdì, ma non so ancora a che ora.",
+      "grading_dimensions": [
+        "word fidelity",
+        "Luca name accuracy",
+        "Friday date fidelity",
+        "preserve unknown time",
+        "punctuation and segmentation"
+      ]
+    },
+    {
+      "id": "IT-A02",
+      "script": "No, aspetta: non era Marta, era Marina. Ci sentiamo il 5 ottobre.",
+      "reference_transcript": "No, aspetta: non era Marta, era Marina. Ci sentiamo il 5 ottobre.",
+      "grading_dimensions": [
+        "correction handling",
+        "Marina versus Marta",
+        "negation fidelity",
+        "date fidelity"
+      ]
+    },
+    {
+      "id": "IT-A03",
+      "script": "Ho lasciato un messaggio a Paolo, però non mi ha ancora risposto.",
+      "reference_transcript": "Ho lasciato un messaggio a Paolo, però non mi ha ancora risposto.",
+      "grading_dimensions": ["word fidelity", "Paolo name accuracy", "negation and unresolved status"]
+    },
+    {
+      "id": "IT-A04",
+      "script": "L'appuntamento è martedì 12, credo alle nove e mezza; controllo il calendario.",
+      "reference_transcript": "L'appuntamento è martedì 12, credo alle nove e mezza; controllo il calendario.",
+      "grading_dimensions": ["date accuracy", "time accuracy", "preserve uncertainty", "do not add year"]
+    },
+    {
+      "id": "IT-A05",
+      "script": "Ho comprato riso, ehm, no, volevo dire orzo. Il riso era già in dispensa.",
+      "reference_transcript": "Ho comprato riso, ehm, no, volevo dire orzo. Il riso era già in dispensa.",
+      "grading_dimensions": [
+        "disfluency capture",
+        "self-correction handling",
+        "distinguish bought item",
+        "word fidelity"
+      ]
+    },
+    {
+      "id": "IT-A06",
+      "script": "Ieri non ho preso l'autobus: sono andata a piedi fino alla biblioteca.",
+      "reference_transcript": "Ieri non ho preso l'autobus: sono andata a piedi fino alla biblioteca.",
+      "grading_dimensions": [
+        "negation fidelity",
+        "transport detail",
+        "destination accuracy",
+        "gendered word transcription"
+      ]
+    },
+    {
+      "id": "IT-A07",
+      "script": "Ciao Nina, ti porto il quaderno giovedì. Non serve che stampi gli appunti.",
+      "reference_transcript": "Ciao Nina, ti porto il quaderno giovedì. Non serve che stampi gli appunti.",
+      "grading_dimensions": [
+        "Nina name accuracy",
+        "Thursday date fidelity",
+        "negation fidelity",
+        "word fidelity"
+      ]
+    },
+    {
+      "id": "IT-A08",
+      "script": "Alle diciotto e dieci ho finito la telefonata con Dario.",
+      "reference_transcript": "Alle diciotto e dieci ho finito la telefonata con Dario.",
+      "grading_dimensions": ["time in 24-hour format", "Dario name accuracy", "event accuracy"]
+    },
+    {
+      "id": "IT-A09",
+      "script": "Il 23 marzo forse viene Ada, ma aspettiamo la sua conferma.",
+      "reference_transcript": "Il 23 marzo forse viene Ada, ma aspettiamo la sua conferma.",
+      "grading_dimensions": [
+        "Ada name accuracy",
+        "date accuracy",
+        "preserve uncertainty",
+        "do not infer confirmed attendance"
+      ]
+    },
+    {
+      "id": "IT-A10",
+      "script": "Ho scritto a Matteo—anzi, a Mattia. Il contatto giusto è Mattia.",
+      "reference_transcript": "Ho scritto a Matteo—anzi, a Mattia. Il contatto giusto è Mattia.",
+      "grading_dimensions": [
+        "name correction handling",
+        "final name accuracy",
+        "punctuation",
+        "do not retain mistaken name as fact"
+      ]
+    },
+    {
+      "id": "IT-A11",
+      "script": "Oggi ho fatto due commissioni, poi basta, sono tornato a casa.",
+      "reference_transcript": "Oggi ho fatto due commissioni, poi basta, sono tornato a casa.",
+      "grading_dimensions": ["word fidelity", "spoken punctuation", "do not invent errands"]
+    },
+    {
+      "id": "IT-A12",
+      "script": "La riunione non è il lunedì, è mercoledì alle quattordici.",
+      "reference_transcript": "La riunione non è il lunedì, è mercoledì alle quattordici.",
+      "grading_dimensions": ["negation fidelity", "weekday correction", "time accuracy"]
+    },
+    {
+      "id": "IT-A13",
+      "script": "Ho speso ventisette euro per i biglietti, non trenta.",
+      "reference_transcript": "Ho speso ventisette euro per i biglietti, non trenta.",
+      "grading_dimensions": ["number accuracy", "negation fidelity", "unit fidelity"]
+    },
+    {
+      "id": "IT-A14",
+      "script": "Sabato ho parlato con Zoe del trasloco, ma non abbiamo deciso la data.",
+      "reference_transcript": "Sabato ho parlato con Zoe del trasloco, ma non abbiamo deciso la data.",
+      "grading_dimensions": [
+        "Zoe name accuracy",
+        "topic accuracy",
+        "preserve undecided date",
+        "negation fidelity"
+      ]
+    },
+    {
+      "id": "IT-A15",
+      "script": "Mi ricordo che era il 6 luglio, o forse il 16: devo verificare.",
+      "reference_transcript": "Mi ricordo che era il 6 luglio, o forse il 16: devo verificare.",
+      "grading_dimensions": [
+        "number distinction",
+        "preserve date uncertainty",
+        "do not choose one date",
+        "word fidelity"
+      ]
+    },
+    {
+      "id": "IT-A16",
+      "script": "Per favore, ricorda: chiamare Irene domani mattina, non stasera.",
+      "reference_transcript": "Per favore, ricorda: chiamare Irene domani mattina, non stasera.",
+      "grading_dimensions": [
+        "Irene name accuracy",
+        "relative date fidelity",
+        "time-of-day negation",
+        "instruction fidelity"
+      ]
+    },
+    {
+      "id": "IT-A17",
+      "script": "Ho provato la torta, cioè un pezzettino soltanto, ed era buona.",
+      "reference_transcript": "Ho provato la torta, cioè un pezzettino soltanto, ed era buona.",
+      "grading_dimensions": [
+        "disfluency and repair capture",
+        "quantity fidelity",
+        "gender agreement",
+        "word fidelity"
+      ]
+    },
+    {
+      "id": "IT-A18",
+      "script": "Enrico ha spostato la consegna dal 2 al 4 dicembre.",
+      "reference_transcript": "Enrico ha spostato la consegna dal 2 al 4 dicembre.",
+      "grading_dimensions": [
+        "Enrico name accuracy",
+        "date change direction",
+        "number accuracy",
+        "month fidelity"
+      ]
+    },
+    {
+      "id": "IT-A19",
+      "script": "Non ho visto nessuno al parco; sono rimasta solo dieci minuti.",
+      "reference_transcript": "Non ho visto nessuno al parco; sono rimasta solo dieci minuti.",
+      "grading_dimensions": [
+        "double-negation meaning",
+        "duration accuracy",
+        "word fidelity",
+        "do not invent a person"
+      ]
+    },
+    {
+      "id": "IT-A20",
+      "script": "Ok, allora scrivo a Gabriele venerdì… no, sabato mattina.",
+      "reference_transcript": "Ok, allora scrivo a Gabriele venerdì… no, sabato mattina.",
+      "grading_dimensions": [
+        "disfluency capture",
+        "weekday correction handling",
+        "Gabriele name accuracy",
+        "time-of-day fidelity"
+      ]
+    }
+  ]
+}
