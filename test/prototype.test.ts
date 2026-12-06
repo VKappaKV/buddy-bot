@@ -1930,8 +1930,9 @@ describe('Chat SDK 4.45.0 su Cloudflare Workers locale', { concurrent: false, sh
         assert.ok(commandReplies.length > replyCount, `${message} must send a fresh command reply`);
         return commandReplies.at(-1)!;
       };
-      const tick = async (time?: number) => {
-        const url = 'http://localhost/cdn-cgi/handler/scheduled' + (time ? '?time=' + time : '');
+      // Run setup ticks outside the briefing windows, independent of the wall clock.
+      const tick = async (time = Date.parse(today + 'T12:00:00Z')) => {
+        const url = 'http://localhost/cdn-cgi/handler/scheduled?time=' + time;
         assert.equal((await demo.dispatchFetch(url)).status, 200);
       };
       await push(5100, telegramPair);
