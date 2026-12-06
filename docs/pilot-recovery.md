@@ -36,6 +36,7 @@ Confrontare staging con il baseline, usando query di sola lettura tramite `npx w
 
 - tabelle, indici, migrazioni, conteggi e intervalli temporali attesi;
 - una voce del diario campione identificata in modo non sensibile, e una cancellazione conservata come tombstone (`goals.status='deleted'`), ove presenti;
+- attività aperte e concluse, revisioni giornaliere con l’identificativo della fonte di ogni fatto, decisioni di chat e ricevute dei briefing. Una decisione già risolta e una consegna con esito incerto devono conservare il loro stato. In isolamento verificare la riconsegna di un evento campione senza attivare il bot;
 - outbox/receipt e stati pendenti o incerti: confrontare conteggi e non inviare nuovamente elementi in dubbio;
 - impostazioni, claim e occorrenze dei promemoria dovuti: i claim persistiti devono impedire doppie consegne; non inviare notifiche reali come parte della verifica;
 - connessioni OAuth: `integration_connections` contiene credenziali cifrate. Conservare la chiave `BUDDY_INTEGRATION_GRANT_KEY` nel secret manager. I token Telegram, webhook secret, pair code, credenziali provider e ogni altro binding secret vanno gestiti separatamente e non copiati nel runbook o nell’export.
@@ -91,6 +92,10 @@ Il file contiene fuso, orari, stato, ricevute dei comandi e registrazioni dei te
 
 Registrare solo i conteggi e l’esito. Controllare in staging impostazioni e ricevute attese e provare una scadenza rimossa senza inviare messaggi. Il comando legge tutte le ricevute e i tentativi del proprietario finché il contenuto serializzato rientra in 1.900.000 byte UTF-8, entro il limite D1 di 2.000.000. Un export oltre il limite si interrompe prima di scrivere il file. Se la sorgente corrente è indisponibile, il file risulta incompleto o il comando restituisce un conflitto, tenere scollegato il cron fino alla riconciliazione verificata. [Limiti D1](https://developers.cloudflare.com/d1/platform/limits/)
 
+### Ultima copia della demo prima di un eventuale cutover
+
+Le attività, i chiarimenti, le correzioni e le ricevute dei briefing successive al backup devono essere disponibili nella copia usata per riattivare la demo. Se la sorgente è disponibile, fermare le scritture e gli invii nella finestra concordata e produrre l’ultima copia in un target vuoto e separato. Confrontare i conteggi e i riferimenti di prova, comprese le ricevute con esito incerto, prima di riattivare Telegram o cron. Se la sorgente manca, registrare la perdita osservata e lasciare la copia isolata finché l’operatore dispone di evidenze sufficienti per decidere.
+
 ## 5. RPO/RTO, budget e decisione
 
 Prima della prova, concordare con il proprietario gli obiettivi RPO e RTO. Annotare in UTC l’ultimo dato confermato prima del guasto simulato e il più recente dato verificato nel ripristino. La differenza fra questi due istanti misura la perdita di dati osservata. Registrare a parte inizio e fine dell’export per rilevare l’età del backup. L’RTO osservato va dall’inizio della procedura di recupero alla verifica riuscita. Se manca un riferimento attendibile, registrare “non misurabile”. Riportare come misure hosted solo i risultati della prova D1 remota.
@@ -105,4 +110,6 @@ L’operatore documenta esito, discrepanze e decisione: **accettare staging e pi
 
 ## Evidenza disponibile
 
-Le prove Miniflare ripristinano copia e registri, conservano il diario e invalidano le autorizzazioni OAuth importate. Per i promemoria verificano un orario rimosso, la riconsegna del vecchio comando, un invio con esito incerto e due applicazioni sovrapposte allo stesso staging. Lo script è provato con risposte API simulate. Le misure RPO e RTO restano da raccogliere su staging remoto. [Prova di ripristino](../test/backup-restore.test.ts) · [Prove del comando](../test/pilot-goal-recovery.test.mjs)
+Le prove Miniflare ripristinano copia e registri, conservano il diario e invalidano le autorizzazioni OAuth importate. Per i promemoria verificano un orario rimosso, la riconsegna del vecchio comando, un invio con esito incerto e due applicazioni sovrapposte allo stesso staging. I test diretti del ripristino verificano anche il rifiuto di dati incompatibili e di un esito D1 malformato. Le misure RPO e RTO restano da raccogliere su staging remoto. [Prova di ripristino](../test/backup-restore.test.ts) · [Prova degli esiti D1](../test/integration/grant-store.test.ts)
+
+La prova sullo snapshot D1 della demo verifica le migrazioni `0019`–`0022` su una seconda istanza locale. Dopo la copia si rileggono attività aperte e concluse, un fatto con la fonte originale e una scelta di chat già risolta. Una scelta incompatibile viene rifiutata. Il dispatcher conserva la ricevuta con esito incerto e non effettua un altro invio. [Prova D1 della demo](../test/backup-restore.test.ts)

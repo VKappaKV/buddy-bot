@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadPilotAudio, wordErrors } from './pilot-corpus-audio.mjs';
-import { compareAudioReports } from './pilot-corpus-comparison.mjs';
-import { prepareAudioEntryInputs } from './pilot-corpus-entry-inputs.mjs';
-import { createWhisperCppSubmit } from './pilot-corpus-whispercpp.mjs';
+import { loadPilotAudio, wordErrors } from './pilot-corpus/audio.mjs';
+import { compareAudioReports } from './pilot-corpus/comparison.mjs';
+import { prepareAudioEntryInputs } from './pilot-corpus/entry-inputs.mjs';
+import { createWhisperCppSubmit } from './pilot-corpus/whispercpp.mjs';
 
 const corpusFile = new URL('../test/fixtures/italian-pilot-corpus.json', import.meta.url);
 const audioDirectory = fileURLToPath(new URL('../.alchemy/t07-audio/', import.meta.url));
@@ -213,7 +213,7 @@ async function runWorkersAiCorpus() {
   if (!account || !/^[a-f0-9]{32}$/iu.test(account) || !token) {
     throw new Error('Configurare l’account Workers AI autorizzato e il token STT prima della misura.');
   }
-  const { transcribeVoice } = await import('../src/transcription.ts');
+  const { transcribeVoice } = await import('../src/voice/transcription.ts');
   return runAudioCorpus({
     provider: 'cloudflare-workers-ai',
     model: sttModel,

@@ -47,6 +47,21 @@ La roadmap su Trello riporta l’ordine aggiornato, le dipendenze e le verifiche
 
 Il 23 novembre 2026 il primo prototipo ha ricevuto testo e vocale reali da telefono, confermando la ricezione dopo il salvataggio. Quella prova usava un bucket audio locale, sostituito nel nuovo percorso dalla trascrizione in memoria.
 
+### Diario in linguaggio naturale
+
+Il [prossimo incremento T23](https://trello.com/c/6mUNRz82) permette di mandare un appunto o chiedere di rileggere la nota di oggi in parole proprie, anche con un vocale. Testo e trascrizioni passano dalla stessa interpretazione semantica prima del salvataggio. Nei casi ambigui Buddy chiede se salvare o mostrare gli appunti. La lettura riusa il percorso di `/oggi` e rispetta il fuso del diario.
+
+Si parte con prove locali su parafrasi nuove, riflessioni, vocali, timeout e riconsegne. Il collaudo da telefono si aggiunge a T21 quando il servizio è autorizzato e la funzione è attiva. Seguono la lettura per data e i report periodici.
+
+### Prima demo in Telegram
+
+1. **Chat in parole proprie.** Scrivere o dettare appunti, rileggere le voci e chiarire le richieste ambigue. [T23](https://trello.com/c/6mUNRz82)
+2. **Cose da fare.** Chiedere cosa resta aperto, cosa è già fatto e quali scadenze sono registrate in Buddy. [T24](https://trello.com/c/TyRmzXzc)
+3. **Recap settimanale e mensile.** Riepilogare i fatti e analizzare temi, progressi e questioni aperte nel periodo. [T19](https://trello.com/c/4pdHOQjR)
+4. **Mattino e prima di dormire.** Mostrare il piano del giorno al mattino e chiudere la giornata con un recap e i prossimi passi. [T25](https://trello.com/c/ZJpyV1Ei)
+
+Il collaudo usa dati di sviluppo sintetici e ricreabili. Dopo aver verificato il ciclo da telefono, si riprendono GitHub, Linear e l’importazione delle evidenze. [Collaudo T21](https://trello.com/c/NN4A1oSp) · [Roadmap](https://trello.com/c/XoGtpwma)
+
 ## Avvio locale
 
 Dalla radice del progetto, con Node.js 24 o successivo e la versione di pnpm indicata in `package.json`:
@@ -59,13 +74,17 @@ pnpm test
 pnpm dev
 ```
 
-Alchemy avvia il Worker su `127.0.0.1:8878`, emula D1 e applica le migrazioni in `migrations/`. I dati locali stanno in `.alchemy/`. Il webhook è in `src/worker.ts`, l’acquisizione in `src/capture.ts` e la chiamata STT in `src/transcription.ts`.
+Alchemy avvia il Worker su `127.0.0.1:8878`, emula D1 e applica le migrazioni in `migrations/`. I dati locali stanno in `.alchemy/`. Il webhook è in `src/worker.ts`, l’acquisizione in `src/diary/capture.ts` e la chiamata STT in `src/voice/transcription.ts`.
 
 Imposta `BUDDY_DIARY_TIME_ZONE` prima di iniziare la raccolta del pilota e usa lo stesso valore per tutta la prova. Il valore predefinito è `Europe/Rome`. Buddy assegna il giorno all’ora di invio che Telegram riporta e mostra le annotazioni in chat privata con `/oggi`.
 
 Nella chat privata del proprietario, `/obiettivi aiuto` mostra i comandi per obiettivi, progetti ed evidenze. `/promemoria anteprima` mostra la pianificazione. Puoi provare prima orari e giorni con `/promemoria anteprima Europe/Rome lun,mer,ven 09:00,18:00`. Per modificare un’annotazione, rispondi al messaggio originale con `/correggi` e il nuovo testo. `/giorno` consulta l’ultima revisione chiusa di ieri e accetta una data per leggere altri giorni.
 
 `pnpm check` valida la configurazione, i tipi, il lint e la formattazione. `pnpm format` applica la formattazione. Lefthook e GitHub Actions eseguono `pnpm check` e `pnpm test`. Miniflare simula Telegram e Workers AI per verificare che il testo sia salvato prima della conferma, anche dopo errori e riconsegne.
+
+### Criterio per i test
+
+`pnpm test` usa Vitest per i comportamenti di Buddy e per le verifiche necessarie a collaudarli in isolamento. Rimuovi i test che riguardano soltanto script ausiliari, benchmark o report di sviluppo. Se un test di uno script è l’unico a proteggere un comportamento dell’app, sposta quella verifica sul codice applicativo. Evita test separati per un percorso riuscito quando un test d’integrazione o di recupero verifica già lo stesso esito.
 
 ### Landing statica
 
@@ -107,13 +126,13 @@ Quando Workers AI segnala la quota gratuita giornaliera esaurita (`3036`), il pi
 
 Se Telegram restituisce `invalid file_id` durante `getFile`, Buddy chiude la lavorazione e chiede una sola volta di reinviare il vocale o scrivere la nota. La ricevuta terminale in D1 evita che una riconsegna ripeta l’avviso e rimuove il riferimento temporaneo al file. Gli errori temporanei o ambigui seguono i ritentativi. [Telegram getFile](https://core.telegram.org/bots/api#getfile)
 
-### Provare le integrazioni Telegram
+### Provare le integrazioni Telegram dopo la demo
 
 Il catalogo si apre con `/integrazioni`. `/collega github` e `/collega linear` creano un collegamento monouso. Le risorse visibili si consultano con `/risorse github` o `/risorse linear`. `/scollega` cancella l’accesso e la selezione in Buddy. Il ritiro dell’autorizzazione sul provider si effettua dalle impostazioni dell’account.
 
-Per il pilota, registra la Mini App con l’URL `<origine>/integrazioni`. Configura `BUDDY_INTEGRATIONS_ORIGIN` con l’origine HTTPS, senza barra finale, e `BUDDY_TELEGRAM_MINI_APP` con il nome del bot e l’eventuale nome breve dell’app separati da `/`. Conserva `BUDDY_INTEGRATION_GRANT_KEY`, 32 byte casuali in base64url, tra i segreti del Worker. [Telegram Mini Apps](https://core.telegram.org/bots/webapps#direct-link-mini-apps)
+Nella fase dopo la demo, registra la Mini App con l’URL `<origine>/integrazioni`. Configura `BUDDY_INTEGRATIONS_ORIGIN` con l’origine HTTPS, senza barra finale, e `BUDDY_TELEGRAM_MINI_APP` con il nome del bot e l’eventuale nome breve dell’app separati da `/`. Conserva `BUDDY_INTEGRATION_GRANT_KEY`, 32 byte casuali in base64url, tra i segreti del Worker. [Telegram Mini Apps](https://core.telegram.org/bots/webapps#direct-link-mini-apps)
 
-Registra due URL di callback distinti, `<origine>/integrazioni/callback/github` e `<origine>/integrazioni/callback/linear`. Configura l’ID di ogni app e il segreto GitHub. Linear chiede `read` e usa PKCE. Per GitHub registra una GitHub App con metadati, issue e pull request in sola lettura. Il suo slug è facoltativo e consente a Buddy di mostrare il link di installazione. La configurazione dell’app, l’apertura dal dispositivo e i permessi effettivi si verificano sul pilota. [GitHub App](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app) · [Linear OAuth](https://linear.app/developers/oauth-2-0-authentication)
+Registra due URL di callback distinti, `<origine>/integrazioni/callback/github` e `<origine>/integrazioni/callback/linear`. Configura l’ID di ogni app e il segreto GitHub. Linear chiede `read` e usa PKCE. Per GitHub registra una GitHub App con metadati, issue e pull request in sola lettura. Il suo slug è facoltativo e consente a Buddy di mostrare il link di installazione. La configurazione dell’app, l’apertura dal dispositivo e i permessi effettivi si verificano dopo la demo. [GitHub App](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app) · [Linear OAuth](https://linear.app/developers/oauth-2-0-authentication)
 
 La Mini App mostra un codice di otto cifre. Apri il browser dal secondo pulsante e usa il codice per proseguire con il provider. `/evidenze` mostra le attività attribuite esplicitamente, il contesto e la copertura delle risorse seguite. Se configuri i webhook, usa `/webhooks/integrazioni/github` o `/webhooks/integrazioni/linear` e i rispettivi segreti del Worker. [Webhook GitHub](https://docs.github.com/en/webhooks) · [Webhook Linear](https://linear.app/developers/webhooks)
 

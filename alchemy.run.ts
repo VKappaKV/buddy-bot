@@ -19,22 +19,22 @@ export default Alchemy.Stack(
       return yield* Effect.die('Select alchemy dev, --stage buddy-pilot, or --stage buddy-pilot-faults.');
     }
 
-    // This is an optional binding to an already-existing private Worker. Keep
-    // validation and lookup scoped to the hosted pilot so local and fault
-    // stages remain independent of this integration setting.
-    const dailySummarizer = pilot
-      ? yield* Effect.gen(function* () {
-          const configured = yield* Config.option(Config.String('BUDDY_DAILY_SUMMARIZER_WORKER'));
-          if (Option.isNone(configured) || !configured.value.trim()) return undefined;
-          const name = configured.value.trim();
-          if (name.length > 255 || !/^[A-Za-z0-9_][A-Za-z0-9_-]*$/u.test(name)) {
-            return yield* Effect.die(
-              'BUDDY_DAILY_SUMMARIZER_WORKER must be a Cloudflare Worker script name (up to 255 bytes).',
-            );
-          }
-          return Cloudflare.Worker.lookup({ name });
-        })
-      : undefined;
+    // Look up private, already-existing services only when configured for the hosted pilot.
+    const diaryServices: Cloudflare.WorkerBindingProps = {};
+    if (pilot) {
+      for (const [setting, binding] of [
+        ['BUDDY_DAILY_SUMMARIZER_WORKER', 'DAILY_SUMMARIZER'],
+        ['BUDDY_DIARY_INTENT_WORKER', 'DIARY_INTENT_CLASSIFIER'],
+      ] as const) {
+        const configured = yield* Config.option(Config.String(setting));
+        if (Option.isNone(configured) || !configured.value.trim()) continue;
+        const name = configured.value.trim();
+        if (name.length > 255 || !/^[A-Za-z0-9_][A-Za-z0-9_-]*$/u.test(name)) {
+          return yield* Effect.die(`${setting} must be a Cloudflare Worker script name (up to 255 bytes).`);
+        }
+        diaryServices[binding] = Cloudflare.Worker.lookup({ name });
+      }
+    }
 
     const faultSetup = faults
       ? yield* Effect.gen(function* () {
@@ -51,7 +51,7 @@ export default Alchemy.Stack(
             return yield* Effect.die('The fault stage requires its dedicated Telegram bot, secret and user.');
           }
           const provider = yield* Cloudflare.Worker('FaultProvider', {
-            main: './src/pilot-fault-provider.ts',
+            main: './src/pilot/fault/provider.ts',
             compatibility: { date: '2026-11-02' },
             workersDev: false,
             observability: { enabled: false },
@@ -65,6 +65,7 @@ export default Alchemy.Stack(
               TELEGRAM_USER: owner,
               PILOT_VOICE_TRANSCRIBER: provider,
               DAILY_SUMMARIZER: provider,
+              DIARY_INTENT_CLASSIFIER: provider,
             },
           };
         })
@@ -79,10 +80,11 @@ export default Alchemy.Stack(
       Option.isSome(sttAccountId) && Option.isSome(sttToken)
         ? { BUDDY_STT_ACCOUNT_ID: sttAccountId.value, BUDDY_STT_API_TOKEN: sttToken.value }
         : {};
-    const diaryTimeZone = yield* Config.option(Config.String('BUDDY_DIARY_TIME_ZONE'));
-    const diary: Cloudflare.WorkerBindingProps = Option.isSome(diaryTimeZone)
-      ? { BUDDY_DIARY_TIME_ZONE: diaryTimeZone.value }
-      : {};
+    const diary: Cloudflare.WorkerBindingProps = {};
+    for (const name of ['BUDDY_DIARY_TIME_ZONE', 'BUDDY_BRIEFING_MORNING', 'BUDDY_BRIEFING_EVENING']) {
+      const value = yield* Config.option(Config.String(name));
+      if (Option.isSome(value) && value.value.trim()) diary[name] = value.value.trim();
+    }
     const integrations: Cloudflare.WorkerBindingProps = {};
     for (const name of [
       'BUDDY_INTEGRATIONS_ORIGIN',
@@ -175,7 +177,7 @@ export default Alchemy.Stack(
         DB: db,
         ...diary,
         ...(faultSetup?.env ?? { ...stt, ...telegram, ...integrations }),
-        ...(dailySummarizer ? { DAILY_SUMMARIZER: dailySummarizer } : {}),
+        ...diaryServices,
         ...(voiceQueue ? { VOICE_QUEUE: voiceQueue } : {}),
       },
     });

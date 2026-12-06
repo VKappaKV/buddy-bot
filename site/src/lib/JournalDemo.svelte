@@ -19,7 +19,6 @@
     </a>
     <nav aria-label="Navigazione principale">
       <a href="#come-funziona" data-sveltekit-reload>Come funziona</a>
-      <a href="?style=sketch" data-sveltekit-reload>Altri stili</a>
     </nav>
   </header>
 
@@ -69,6 +68,24 @@
 </div>
 
 <style>
+  :global(*, *::before, *::after) {
+    box-sizing: border-box;
+  }
+
+  :global(body) {
+    margin: 0;
+    font-synthesis: none;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :global(h1, h2, h3, p, dl, dd) {
+    margin: 0;
+  }
+
+  :global(a) {
+    color: inherit;
+  }
+
   .journal {
     --ink: #321b2a;
     --quiet: #624858;

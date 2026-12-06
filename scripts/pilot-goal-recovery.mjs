@@ -39,13 +39,13 @@ function assertArgs(command, o) {
 }
 
 async function detachIntegrations(owner, transport) {
-  const { invalidateRestoredIntegrations } = await import('../src/integration-grant-store.ts');
+  const { invalidateRestoredIntegrations } = await import('../src/integration/grant-store.ts');
   const counts = await invalidateRestoredIntegrations(makeD1Adapter(transport), owner, Date.now());
   return { success: true, ...counts };
 }
 
 async function exportReminders(o, deps) {
-  const { readReminderRecovery } = await import('../src/reminder-restore.ts');
+  const { readReminderRecovery } = await import('../src/reminder/restore.ts');
   const snapshot = await readReminderRecovery(makeD1Adapter(deps.transport), o.owner);
   const manifest = {
     version: 1,
@@ -89,7 +89,7 @@ async function applyReminders(o, deps) {
     throw new Error(
       'Reminder manifest is malformed or does not match the requested owner, account, or source',
     );
-  const { reconcileReminderRecovery } = await import('../src/reminder-restore.ts');
+  const { reconcileReminderRecovery } = await import('../src/reminder/restore.ts');
   const status = await reconcileReminderRecovery(makeD1Adapter(deps.transport), o.owner, manifest.snapshot);
   return { success: status !== 'conflict', status };
 }
@@ -242,7 +242,7 @@ export async function run(args, env = process.env, overrides = {}) {
     transport,
     readFile: overrides.readFile ?? readFile,
     open: overrides.open ?? open,
-    loadHelper: overrides.loadHelper ?? (() => import('../src/goal-restore.ts')),
+    loadHelper: overrides.loadHelper ?? (() => import('../src/goal/restore.ts')),
   };
   return command === 'export'
     ? exportManifest(options, deps)

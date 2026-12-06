@@ -10,7 +10,7 @@
     "lint": "oxlint --deny-warnings alchemy.run.ts src scripts test",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "test": "vitest run && node --test test/pilot-goal-recovery.test.mjs test/pilot-score.test.mjs test/pilot-corpus.test.mjs test/pilot-corpus-audio.test.mjs",
+    "test": "vitest run",
     "dev": "varlock run --inject vars -- alchemy dev",
     "dev:phone": "varlock run --inject vars --path .env.schema --path .dev.vars --path .dev.vars.phone -- alchemy dev",
     "dev:site": "pnpm --filter @buddy-bot/site dev",

@@ -1,0 +1,225 @@
+import { Option, Schema } from 'effect';
+import { isCalendarDay } from '../calendar.ts';
+import { cancelBody, readProviderBody, withinProviderDeadline } from '../provider-body.ts';
+import { voiceWriteGuard, type VoiceFence } from '../voice/fence.ts';
+
+export const diaryIntents = ['save', 'today', 'clarify', 'tasks'] as const;
+const diaryIntent = Schema.Literals(diaryIntents);
+const decodeClassifierResponse = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ intent: diaryIntent })),
+  { onExcessProperty: 'error' },
+);
+export type DiaryIntent = typeof diaryIntent.Type;
+export type DiaryChoice = 'save' | 'today';
+type IntentIdentity = {
+  ownerId: string;
+  messageId: string;
+  createdAt: number;
+  expiresAt: number;
+};
+type ClarificationPayload = { text: string; sentAt?: number; localDay?: string };
+type NoPayload = { text?: never; sentAt?: never; localDay?: never };
+export type DiaryIntentRecord = IntentIdentity &
+  (
+    | ({ intent: Exclude<DiaryIntent, 'clarify'>; choice?: never } & NoPayload)
+    | ({ intent: 'clarify'; choice: 'today' } & NoPayload)
+    | ({ intent: 'clarify'; choice?: 'save' } & (ClarificationPayload | NoPayload))
+  );
+export type DiaryIntentStore = {
+  getOrCreate(input: {
+    ownerId: string;
+    messageId: string;
+    intent: DiaryIntent;
+    voiceFence?: VoiceFence;
+    text?: string;
+    sentAt?: number;
+    localDay?: string;
+    now?: number;
+  }): Promise<DiaryIntentRecord | null>;
+  read(ownerId: string, messageId: string, now?: number): Promise<DiaryIntentRecord | null>;
+  choose(input: { ownerId: string; messageId: string; choice: DiaryChoice; now?: number }): Promise<{
+    accepted: boolean;
+    record: DiaryIntentRecord | null;
+    payload?: { text: string; sentAt?: number; localDay?: string };
+  }>;
+  completeSave(ownerId: string, messageId: string): Promise<boolean>;
+  cleanupExpired(now: number, limit: number): Promise<number>;
+};
+
+const maxTextLength = 16_000;
+const clarifyWindow = 24 * 60 * 60 * 1000;
+const isChoice = (value: unknown): value is DiaryChoice => value === 'save' || value === 'today';
+
+/** Use only the private classifier binding. Any failure or malformed/oversized response is a clarification. */
+export async function classifyDiaryIntent(
+  text: string,
+  classifier?: Fetcher,
+  timeoutMs = 1_500,
+): Promise<DiaryIntent> {
+  if (!text.trim() || text.length > maxTextLength || !classifier) return 'clarify';
+  try {
+    const intent = await withinProviderDeadline(
+      Math.min(Math.max(timeoutMs, 1), 5_000),
+      async (signal): Promise<DiaryIntent> => {
+        const response = await classifier.fetch('https://diary-intent.internal/classify', {
+          method: 'POST',
+          redirect: 'manual',
+          signal,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        if (!response.ok || response.status >= 300 || signal.aborted) {
+          cancelBody(response.body);
+          return 'clarify';
+        }
+        const bytes = await readProviderBody(response.body, 1_024, signal);
+        if (!bytes) return 'clarify';
+        const parsed = decodeClassifierResponse(new TextDecoder().decode(bytes));
+        return Option.isSome(parsed) ? parsed.value.intent : 'clarify';
+      },
+    );
+    return intent ?? 'clarify';
+  } catch {
+    return 'clarify';
+  }
+}
+
+type Row = {
+  owner_id: string;
+  message_id: string;
+  intent: DiaryIntent;
+  choice: DiaryChoice | null;
+  text_payload: string | null;
+  sent_at: number | null;
+  local_day: string | null;
+  created_at: number;
+  expires_at: number;
+};
+function fromRow(row: Row, now: number): DiaryIntentRecord {
+  const identity = {
+    ownerId: row.owner_id,
+    messageId: row.message_id,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+  };
+  if (row.intent !== 'clarify') return { ...identity, intent: row.intent };
+  if (row.choice === 'today') return { ...identity, intent: 'clarify', choice: 'today' };
+  const payloadVisible = row.choice === 'save' || row.expires_at > now;
+  const clarification = {
+    ...identity,
+    intent: 'clarify' as const,
+    ...(row.choice === 'save' ? { choice: row.choice } : {}),
+  };
+  if (!payloadVisible || row.text_payload === null) return clarification;
+  return {
+    ...clarification,
+    text: row.text_payload,
+    ...(row.sent_at === null ? {} : { sentAt: row.sent_at }),
+    ...(row.local_day === null ? {} : { localDay: row.local_day }),
+  };
+}
+
+export function createDiaryIntentStore(db: Pick<D1Database, 'prepare'>): DiaryIntentStore {
+  const readRow = async (ownerId: string, messageId: string) =>
+    db
+      .prepare(
+        'SELECT owner_id,message_id,intent,choice,text_payload,sent_at,local_day,created_at,expires_at FROM diary_intents WHERE owner_id=? AND message_id=?',
+      )
+      .bind(ownerId, messageId)
+      .first<Row>();
+  return {
+    async getOrCreate(input) {
+      const now = input.now ?? Date.now();
+      if (
+        !input.ownerId ||
+        !input.messageId ||
+        !diaryIntents.includes(input.intent) ||
+        !Number.isSafeInteger(now)
+      )
+        return null;
+      const text = input.intent === 'clarify' ? input.text : undefined;
+      if (text !== undefined && (typeof text !== 'string' || text.length > maxTextLength)) return null;
+      if (input.intent === 'clarify' && (typeof text !== 'string' || !text.trim())) return null;
+      if (input.sentAt !== undefined && (!Number.isSafeInteger(input.sentAt) || input.sentAt < 0))
+        return null;
+      if (input.localDay !== undefined && !isCalendarDay(input.localDay)) return null;
+      const expiresAt = input.intent === 'clarify' ? now + clarifyWindow : 253_402_300_799_999;
+      const guard = voiceWriteGuard(input.voiceFence, now, {
+        channel: 'telegram',
+        id: input.messageId,
+        userId: input.ownerId,
+      });
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO diary_intents (owner_id,message_id,intent,text_payload,sent_at,local_day,created_at,expires_at) SELECT ?,?,?,?,?,?,?,? WHERE 1=1${guard.sql}`,
+        )
+        .bind(
+          input.ownerId,
+          input.messageId,
+          input.intent,
+          text ?? null,
+          input.sentAt ?? null,
+          input.localDay ?? null,
+          now,
+          expiresAt,
+          ...guard.values,
+        )
+        .run();
+      const row = await readRow(input.ownerId, input.messageId);
+      return row ? fromRow(row, now) : null;
+    },
+    async read(ownerId, messageId, now = Date.now()) {
+      if (!ownerId || !messageId || !Number.isSafeInteger(now)) return null;
+      const row = await readRow(ownerId, messageId);
+      return row ? fromRow(row, now) : null;
+    },
+    async choose(input) {
+      const now = input.now ?? Date.now();
+      if (!input.ownerId || !input.messageId || !isChoice(input.choice) || !Number.isSafeInteger(now))
+        return { accepted: false, record: null };
+      const updated = await db
+        .prepare(
+          "UPDATE diary_intents SET choice=?,text_payload=CASE WHEN ?='today' THEN NULL ELSE text_payload END,sent_at=CASE WHEN ?='today' THEN NULL ELSE sent_at END,local_day=CASE WHEN ?='today' THEN NULL ELSE local_day END WHERE owner_id=? AND message_id=? AND intent='clarify' AND expires_at>? AND choice IS NULL",
+        )
+        .bind(input.choice, input.choice, input.choice, input.choice, input.ownerId, input.messageId, now)
+        .run();
+      const row = await readRow(input.ownerId, input.messageId);
+      if (!row) return { accepted: false, record: null };
+      const sameChoice = row.intent === 'clarify' && row.choice === input.choice;
+      const payload =
+        sameChoice && row.choice === 'save' && row.text_payload !== null
+          ? {
+              text: row.text_payload,
+              ...(row.sent_at !== null ? { sentAt: row.sent_at } : {}),
+              ...(row.local_day !== null ? { localDay: row.local_day } : {}),
+            }
+          : undefined;
+      return {
+        accepted: Boolean(updated.meta.changes) || sameChoice,
+        record: fromRow(row, now),
+        ...(payload ? { payload } : {}),
+      };
+    },
+    async completeSave(ownerId, messageId) {
+      if (!ownerId || !messageId) return false;
+      const result = await db
+        .prepare(
+          "UPDATE diary_intents SET text_payload=NULL,sent_at=NULL,local_day=NULL WHERE owner_id=? AND message_id=? AND intent='clarify' AND choice='save' AND text_payload IS NOT NULL",
+        )
+        .bind(ownerId, messageId)
+        .run();
+      return Boolean(result.meta.changes);
+    },
+    async cleanupExpired(now, limit) {
+      const take = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 100) : 0;
+      if (!Number.isSafeInteger(now) || !take) return 0;
+      const result = await db
+        .prepare(
+          'UPDATE diary_intents SET text_payload=NULL,sent_at=NULL,local_day=NULL WHERE rowid IN (SELECT rowid FROM diary_intents WHERE expires_at<=? AND choice IS NULL AND text_payload IS NOT NULL ORDER BY expires_at,owner_id,message_id LIMIT ?)',
+        )
+        .bind(now, take)
+        .run();
+      return result.meta.changes ?? 0;
+    },
+  };
+}

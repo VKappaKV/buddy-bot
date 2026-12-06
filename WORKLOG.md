@@ -4,7 +4,86 @@
 
 Completare gli item di sviluppo aperti, aggiornare la roadmap Trello man mano che cambia lo stato e consegnare una vista di priorità, sviluppi futuri e valutazioni dei worker. La direzione pubblicata il 28 novembre definisce il percorso critico del MVP. Gli item storici e successivi restano visibili con le loro dipendenze.
 
-## Passaggio di consegne · 1 dicembre 2026
+## Stato corrente · 3 dicembre 2026
+
+**Base per riprendere.** `main` contiene l'integrazione del pilota nel merge `3a382e5`. Sono presenti modifiche locali preesistenti in `README.md`, `docs/pilot-validation.md`, `site/src/lib/buddy-chat/ChatThread.svelte` e `site/src/routes/+page.svelte`. Il tracciamento del 1 dicembre documenta una fase precedente. [Roadmap corrente](https://trello.com/c/XoGtpwma) · [Specifica di prodotto](https://trello.com/c/0GewJvjL)
+
+**Primo incarico locale.** T23 con risposte simulate, a partire dai casi appunto, lettura di oggi e chiarimento. Fissare prima il contratto comune con T24. In parallelo definire il formato dei fatti con origine in T15, condiviso da T25, T19 e T26. Concludere con una prova sul diff integrato. [T23](https://trello.com/c/6mUNRz82) · [T24](https://trello.com/c/TyRmzXzc) · [T15](https://trello.com/c/ww06bMXJ)
+
+**Prove esterne da riprendere.** L'ultimo tentativo registrato in T03 si ferma sul profilo Alchemy `default` scollegato. T07 ha dati STT locali su 20 WAV sintetici. Le misure Workers AI, il percorso testuale con consenso e il costo attribuibile sono ancora aperti. Il collaudo T21 richiede una sessione privata da telefono e prove di recupero nello stage autorizzato. L'ultimo riscontro T22 è 0/10 giorni reali. GitHub e Linear seguono il collaudo della demo. [T03](https://trello.com/c/CAFnKqBX) · [T07](https://trello.com/c/mYfU8cax) · [T21](https://trello.com/c/NN4A1oSp) · [T22](https://trello.com/c/fJDqQRSR)
+
+**Regia.** Usare [buddy-delivery](.agents/skills/buddy-delivery/SKILL.md) per preparare gli incarichi Luna e la review Sol. Anteprima richiesta prima del passaggio di consegne.
+
+## Prima demo integrata in locale · 3 dicembre 2026
+
+Base `main` a `3a382e5`. Le quattro modifiche locali preesistenti restano identificate nella sezione di apertura. Il lavoro della demo è nel working tree con migrazioni `0019`–`0022`.
+
+Verifica finale eseguita sul working tree. `pnpm check` superato. `pnpm test` superato con 296 prove Vitest su 42 file e 57 prove Node. Il pacchetto di test rimane locale e usa servizi finti.
+
+Le prove Miniflare in `test/prototype.test.ts` coprono due percorsi. `interpreta diario e attività` prova testo, voce in coda, riconsegna, chiarimento, attività e ripresa con classificatore spento. `propaga una correzione Telegram` prova `/correggi` → `/giorno`, `/settimana`, `/mese` e `/status` con il riferimento originale, più gli invii del mattino e della sera con orologio fissato. Le due prove usano servizi finti. [Collaudo](docs/pilot-validation.md#t21--accettazione-end-to-end) · [Roadmap](https://trello.com/c/XoGtpwma)
+
+| Incarico                            | Voto  | Prova o lacuna che lo spiega                                                                                     |
+| ----------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------- |
+| T23 Luna, implementazione           | 8     | Intento durevole, cinque prove locali. Termine della chiamata incompleto su un servizio che non si interrompe    |
+| T23 Luna, semplificazione           | 9     | Termine unico anche quando richiesta o lettura restano sospese                                                   |
+| T24 Luna, implementazione           | 8     | Persistenza e isolamento provati. Collisioni non tutte coperte                                                   |
+| T24 Luna, semplificazione           | 8 → 7 | Prova migliorata per azioni concorrenti. Sol riproduce la falsa ricevuta su stesso ID attività e comando diverso |
+| T24 Luna, subentro                  | 9     | Una tabella con ricevute atomiche, prove di conflitto, area e continuazione delle liste                          |
+| T15 Luna, implementazione           | 8     | Fatti e fonti insieme nella revisione, con una lettura senza chiamanti                                           |
+| T15 Luna, semplificazione           | 9     | Eliminata la lettura inutilizzata. 34 righe nette in meno rispetto alla patch Luna                               |
+| Sol, review chat                    | 10    | Riproduce conflitto, perdita di autorità del vocale e riconsegna a classificatore spento                         |
+| T19 Luna, implementazione           | 9     | Fonti, conteggi, periodi e aggiornamento della cache provati                                                     |
+| T19 Luna, semplificazione           | 8     | Un solo passaggio sui fatti e test dati scarsi, con cinque righe produttive in più                               |
+| T25 Luna, invii                     | 8     | Fuso e ricevute per fascia provati. Mancavano recupero della fascia e alcuni contenuti                           |
+| T25 Luna, semplificazione invii     | 8 → 7 | Finestra e indice rimossi o corretti. Sol riproduce una ricevuta valida per il recap superato                    |
+| T25 Luna, subentro invii            | 9     | Ricevuta condizionata alla versione corrente e prova di una correzione concorrente                               |
+| T25 Luna, revisione serale          | 8     | Bozza inedita e riusata. Manca una prova senza provider                                                          |
+| T25 Luna, semplificazione revisione | 9 → 7 | Scrittura condivisa. Sol riproduce una bozza valida che resta in attesa                                          |
+| T25 Luna, subentro revisione        | 9     | Prove su versione ritirata, bozza senza provider e giorni contigui durante l’indisponibilità                     |
+| T26 Luna, implementazione           | 8     | Evidenze per area. Attività reali e impegni estratti erano mischiati                                             |
+| T26 Luna, semplificazione           | 9 → 8 | Attività distinte e giorni contati. Sol riproduce una tendenza con fatti fuori finestra                          |
+| T26 Luna, subentro                  | 9     | La soglia usa gli stessi intervalli del confronto, con prove ai confini                                          |
+| Sol, review demo                    | 10    | Controprove indipendenti su guida del cron, concorrenza della bozza, fonti e STATUS                              |
+
+L’avvio Windows ha restituito 1920 per alcuni worker. La shell PowerShell circoscritta ha permesso agli stessi worker di riprendere. L’errore di avvio è stato registrato fuori punteggio. I subentri hanno ricevuto la patch disponibile, la riproduzione e il risultato atteso.
+
+Il profilo Alchemy `default` è presente e la sua directory è vuota. La directory locale della sessione Buddy non è presente. Restano piano e collaudo ospitato T03–T08, ripristino T20, accettazione T21 e T22 a 0/10. Gli item T11–T14 e F05 seguono la demo, la prima scrittura confermata F02 segue le letture e il pilota.
+
+## Preparazione locale del collaudo ospitato · 3 dicembre 2026
+
+Verifica della tranche. `pnpm check` superato. `pnpm test` ha eseguito 298 prove Vitest su 42 file e 57 prove Node. Il file di ripristino finale è stato eseguito di nuovo senza modifiche durante il test, con sei prove superate.
+
+T21. Il servizio privato fittizio di `buddy-pilot-faults` ora espone anche `/classify`. Ventisei prove di provider, configurazione e runtime Workerd dimostrano `save` in modalità sana e `clarify` su 503, oltre al lookup dei servizi configurati solo per il pilota. La prova Telegram locale con recupero e quella con correzione trasversale passano entrambe. Il runbook distingue l’orologio fissato in locale dagli orari concordati sul bot privato. [T21](https://trello.com/c/NN4A1oSp) · [Runbook](docs/pilot-validation.md#t21--accettazione-end-to-end)
+
+T20. Il test copia D1 su una seconda istanza Miniflare e copre attività aperte e concluse, fatti con fonte, scelta già risolta e ricevuta `unknown`. Dopo il ripristino il dispatcher non invia. Il cron completo è provato a parte nello scenario Telegram. Sei prove locali di ripristino passano. Il runbook richiede una copia aggiornata e verificata prima di una riattivazione. [T20](https://trello.com/c/ciTzey4p) · [Ripristino](docs/pilot-recovery.md)
+
+| Incarico                  | Voto  | Prova o lacuna che lo spiega                                                                                                   |
+| ------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------ |
+| T21 Luna, implementazione | 9     | Provider isolato, scelta sana e fallback provati. Mancava il controllo esplicito del lookup configurato                        |
+| T21 Luna, semplificazione | 8     | Ha confermato isolamento e rilevato il lookup mancante. La regia ha poi accorpato le fixture Workerd                           |
+| T20 Luna, implementazione | 6 → 8 | La copia iniziale non raggiungeva il database effettivo, riprodotto due volte. La bozza corretta ha superato la prova puntuale |
+| T20 Luna, subentro        | 9     | Verifica la scelta già risolta e il rifiuto di una scelta incompatibile dopo il ripristino. Sei prove superate                 |
+| Sol, review prontezza     | 10    | Riproduce il target vuoto e riesegue l’intera suite di ripristino sulla patch corretta. Distingue dispatcher e cron            |
+
+T07. Il controllo locale ha verificato l’impronta del corpus, 30 testi e 20 audio sintetici per 109 secondi, e la cifratura del kit su dati sintetici. Il profilo Alchemy `default` resta senza configurazione, la sessione Buddy è assente e non è stata osservata l’abilitazione del provider ospitato. T21 resta da accettare su telefono e T22 è a 0/10. Le milestone ora riportano GitHub e Linear dopo la demo. [T07](https://trello.com/c/mYfU8cax) · [Milestone](https://trello.com/c/z7jSr2tM)
+
+## Candidato locale riproducibile · 3 dicembre 2026
+
+La patch locale di 42 file si applica al commit `3a382e5bdf4cb89cc15e30123b03046fc0447e35`. È in `.alchemy/release-verification/buddy-pilot-3a382e5-local.patch`, insieme al manifest `pilot-git-3a382e5-proof.json` con SHA-256 e comandi di verifica. I controlli Git in avanti sulla base e all’indietro sul clone sono riusciti. Il clone locale usa `core.autocrlf=false`, Node `v24.18.1`, pnpm `11.21.0` e il lockfile della base. README, registro e due modifiche Svelte preesistenti restano nel working tree principale.
+
+La prima copia da archivio ha superato installazione offline e test, ma il formatter ha rilevato terminazioni CRLF nella base. Il clone separato esegue il controllo nativo di 131 file. Sol ha inoltre riprodotto il falso positivo con `/mese` senza risposta. Il test richiede una nuova risposta a ogni comando e una fonte presente nel mese ma fuori dalla settimana. Nel clone con risposta mensile soppressa, fallisce per la nuova risposta mancante. [Evidenza T21](https://trello.com/c/NN4A1oSp)
+
+| Incarico                    | Voto | Prova o lacuna che lo spiega                                                                                     |
+| --------------------------- | ---- | ---------------------------------------------------------------------------------------------------------------- |
+| Luna, primo candidato       | 7    | Installazione offline e 355 test riusciti. Il controllo completo falliva sulle terminazioni del checkout Windows |
+| Luna, verifica del manifest | 9    | Confronta 42 hash e le esclusioni con la base. Individua dati mancanti per la ripetizione                        |
+| Luna, recupero del clone    | 9    | Ripete il percorso sul clone isolato con lockfile della base e controllo di formato attivo                       |
+| Sol, review del candidato   | 10   | Verifica l’isolamento e riproduce il falso positivo del report mensile                                           |
+| Luna, prova dei due periodi | 9    | Aggiunge fonte fuori settimana, controllo della risposta nuova e mantiene la prova da diario a STATUS            |
+
+Gli accessi attesi restano assenti. Il profilo Alchemy `default` è vuoto e la sessione Buddy con consenso al modello è assente. T21 attende il telefono e i servizi ospitati. T22 ha zero giorni attivi. [T03](https://trello.com/c/CAFnKqBX) · [T07](https://trello.com/c/mYfU8cax) · [Roadmap](https://trello.com/c/XoGtpwma)
+
+## Passaggio di consegne del 1 dicembre 2026 · storico
 
 **Punto di partenza.** Aprire il worktree condiviso `explore/ui-visual-languages`, con `HEAD` a `fa0b6bf`. Al momento della review, 12 file tracciati sono modificati e 129 sono fuori da Git, di cui 20 sotto `site/`. Valutare la landing preesistente separatamente. Nel worktree `pnpm check`, `pnpm test` e `git diff --check` sono riusciti, con 258 test Vitest e 57 Node. Trello distingue 5 schede MVP completate, 11 in corso e 2 in backlog. L’obiettivo di sviluppo è bloccato sugli accessi e sui riscontri esterni. [Roadmap](https://trello.com/c/XoGtpwma)
 
@@ -15,7 +94,7 @@ Completare gli item di sviluppo aperti, aggiornare la roadmap Trello man mano ch
 
 **Metodo da migliorare.** Tenere al massimo due o tre incarichi indipendenti in parallelo. Ogni incarico parte con proprietario, criterio di uscita e prova da produrre. Un revisore con contesto completo valuta il lavoro integrato prima del cambio di stato su Trello. Un calo confermato giustifica il subentro con artefatti, ultimo test ed esito atteso già pronti. Il registro conta 241 incarichi, mediana 9/10 e 59 cali. Questi numeri descrivono i checkpoint dei worker. Per la consegna conta la prova che chiude il criterio della scheda.
 
-## Ordine di lavoro
+## Ordine di lavoro del 1 dicembre 2026 · storico
 
 | Priorità              | Item                             | Evidenza di uscita                                                                             |
 | --------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------- |
@@ -36,7 +115,7 @@ Valutazione per checkpoint su 10 punti. Correttezza 0–4, evidenza 0–3, rispe
 
 ## Primo incremento
 
-- `d1_capture`: `src/capture.ts` e migrazione D1. Proprietario autenticato e ora di invio, deduplica e conferma durevole, lettura autorizzata per giorno.
+- `d1_capture`: `src/diary/capture.ts` e migrazione D1. Proprietario autenticato e ora di invio, deduplica e conferma durevole, lettura autorizzata per giorno.
 - `telegram_command`: `src/worker.ts`, `alchemy.run.ts`, `.env.schema`. `/oggi` nativo, accesso privato, fuso e paginazione.
 - `replay_cases`: `test/prototype.test.ts`. Migrazioni in sequenza, replay T05 e flusso T10.
 - `test_baseline`: riproduzione del problema di accesso alle dipendenze su più pacchetti.

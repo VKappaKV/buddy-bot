@@ -1,40 +1,37 @@
-import { access, copyFile, mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { URL } from 'node:url';
 import { Effect } from 'effect';
 import { Miniflare } from 'miniflare';
-import { afterEach, describe, expect, it } from 'vitest';
-import { capture, cloudflareDiary } from '../src/capture.ts';
-import { createGoal, deleteGoal } from '../src/goals.ts';
-import { createGoalStore } from '../src/goal-store.ts';
-import { readGoalTombstones, reconcileGoalTombstones } from '../src/goal-restore.ts';
-import { dispatchReminders } from '../src/reminder-dispatch.ts';
-import { handleReminderCommand } from '../src/reminder-command.ts';
-import { readReminderRecovery, reconcileReminderRecovery } from '../src/reminder-restore.ts';
-import { createReminderStore } from '../src/reminder-store.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { capture, cloudflareDiary } from '../src/diary/capture.ts';
+import { createGoal, deleteGoal } from '../src/goal/model.ts';
+import { createGoalStore } from '../src/goal/store.ts';
+import { readGoalTombstones, reconcileGoalTombstones } from '../src/goal/restore.ts';
+import { dispatchReminders } from '../src/reminder/dispatch.ts';
+import { handleReminderCommand } from '../src/reminder/command.ts';
+import { readReminderRecovery, reconcileReminderRecovery } from '../src/reminder/restore.ts';
+import { createReminderStore } from '../src/reminder/store.ts';
 import {
   createIntegrationGrantStore,
   importIntegrationGrantKey,
   invalidateRestoredIntegrations,
-} from '../src/integration-grant-store.ts';
-import { createLaunchTokenStore, hashLaunchToken } from '../src/integration-launch.ts';
+} from '../src/integration/grant-store.ts';
+import { createLaunchTokenStore, hashLaunchToken } from '../src/integration/launch.ts';
+import { createTaskStore } from '../src/task/store.ts';
+import { createDiaryIntentStore } from '../src/diary/intent.ts';
+import { createDailyNoteStore } from '../src/daily/note/store.ts';
+import { dispatchDiaryBriefing } from '../src/diary/briefing.ts';
+import { applyD1Migrations, createD1TestMiniflare } from './d1-fixture.ts';
 
 const databaseId = 'synthetic-restore-rehearsal';
 const owner = 'synthetic-owner-restore-rehearsal';
+function isolatedD1(database: string, persist: string): Miniflare {
+  return createD1TestMiniflare(database, { d1Persist: persist });
+}
+
 async function applyMigrations(db: Awaited<ReturnType<Miniflare['getD1Database']>>) {
-  const migrationNames = (await readdir(new URL('../migrations/', import.meta.url)))
-    .filter((name) => name.endsWith('.sql'))
-    .sort();
-  for (const migrationName of migrationNames) {
-    const sql = await readFile(new URL(`../migrations/${migrationName}`, import.meta.url), 'utf8');
-    for (const statement of sql
-      .split(';')
-      .map((part) => part.trim())
-      .filter(Boolean)) {
-      await db.prepare(statement).run();
-    }
-  }
+  await applyD1Migrations(db);
 }
 
 async function findDatabaseFile(directory: string): Promise<string> {
@@ -62,6 +59,49 @@ async function copyDatabaseArtifact(sourceFile: string, targetFile: string): Pro
   }
 }
 
+async function backupDatabase(sourcePath: string, backupPath: string): Promise<string> {
+  const sourceFile = await findDatabaseFile(sourcePath);
+  await mkdir(backupPath);
+  const backupFile = join(backupPath, sourceFile.split(/[\\/]/).at(-1)!);
+  await copyDatabaseArtifact(sourceFile, backupFile);
+  return backupFile;
+}
+
+async function restoreDatabase(database: string, backupFile: string, targetPath: string): Promise<Miniflare> {
+  const emptyTarget = isolatedD1(database, targetPath);
+  try {
+    const emptyDb = await emptyTarget.getD1Database('DB');
+    await emptyDb.prepare('SELECT 1').first();
+  } finally {
+    await emptyTarget.dispose();
+  }
+  const targetFile = await findDatabaseFile(targetPath);
+  await copyDatabaseArtifact(backupFile, targetFile);
+  return isolatedD1(database, targetPath);
+}
+
+it('rejects malformed or foreign reminder recovery data before accessing D1', async () => {
+  const db = { prepare: vi.fn(), batch: vi.fn() };
+  const foreignSnapshot = {
+    settings: {
+      version: 1,
+      json: JSON.stringify({
+        policy: { owner: 'other-owner', timeZone: 'Europe/Rome', weekdays: [1], slots: ['09:00'] },
+        paused: false,
+      }),
+    },
+    mutations: [{ commandId: 'original-configuration', version: 1 }],
+    claims: [],
+  };
+  const malformedSnapshot = { settings: null, mutations: [], claims: [{ invalid: true }] };
+
+  for (const snapshot of [malformedSnapshot, foreignSnapshot]) {
+    await expect(reconcileReminderRecovery(db, owner, snapshot)).resolves.toBe('conflict');
+  }
+  expect(db.prepare).not.toHaveBeenCalled();
+  expect(db.batch).not.toHaveBeenCalled();
+});
+
 describe('isolated D1 backup and restore rehearsal', () => {
   let source: Miniflare | undefined;
   let emptyTarget: Miniflare | undefined;
@@ -85,12 +125,7 @@ describe('isolated D1 backup and restore rehearsal', () => {
     const backupPath = join(scratch, 'backup');
     const targetPath = join(scratch, 'target');
 
-    source = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok") } }',
-      d1Databases: { DB: databaseId },
-      d1Persist: sourcePath,
-    });
+    source = isolatedD1(databaseId, sourcePath);
     const sourceDb = await source.getD1Database('DB');
     await applyMigrations(sourceDb);
 
@@ -312,10 +347,7 @@ describe('isolated D1 backup and restore rehearsal', () => {
     ).toBe('claimed');
 
     // Back up the actual Miniflare SQLite database and WAL before the later live deletion.
-    const sourceFile = await findDatabaseFile(sourcePath);
-    await mkdir(backupPath);
-    const backupFile = join(backupPath, sourceFile.split(/[\\/]/).at(-1)!);
-    await copyDatabaseArtifact(sourceFile, backupFile);
+    const backupFile = await backupDatabase(sourcePath, backupPath);
 
     const deleted = deleteGoal(created.goal, owner, '2026-11-30T08:41:00.000Z');
     expect(deleted.ok).toBe(true);
@@ -356,25 +388,7 @@ describe('isolated D1 backup and restore rehearsal', () => {
     await source.dispose();
     source = undefined;
 
-    emptyTarget = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok") } }',
-      d1Databases: { DB: databaseId },
-      d1Persist: targetPath,
-    });
-    const emptyDb = await emptyTarget.getD1Database('DB');
-    await emptyDb.prepare('SELECT 1').first();
-    await emptyTarget.dispose();
-    emptyTarget = undefined;
-    const targetFile = await findDatabaseFile(targetPath);
-    await copyDatabaseArtifact(backupFile, targetFile);
-
-    restored = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok") } }',
-      d1Databases: { DB: databaseId },
-      d1Persist: targetPath,
-    });
+    restored = await restoreDatabase(databaseId, backupFile, targetPath);
     const restoredDb = await restored.getD1Database('DB');
     const restoredReminders = createReminderStore(restoredDb);
 
@@ -623,12 +637,7 @@ describe('isolated D1 backup and restore rehearsal', () => {
     const sourcePath = join(scratch, 'source');
     const backupPath = join(scratch, 'backup');
     const targetPath = join(scratch, 'target');
-    source = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok") } }',
-      d1Databases: { DB: `${databaseId}-reminder` },
-      d1Persist: sourcePath,
-    });
+    source = isolatedD1(`${databaseId}-reminder`, sourcePath);
     const sourceDb = await source.getD1Database('DB');
     await applyMigrations(sourceDb);
     const sourceReminders = createReminderStore(sourceDb);
@@ -648,10 +657,7 @@ describe('isolated D1 backup and restore rehearsal', () => {
       ),
     ).toContain('Fatto');
 
-    const sourceFile = await findDatabaseFile(sourcePath);
-    await mkdir(backupPath);
-    const backupFile = join(backupPath, sourceFile.split(/[\\/]/).at(-1)!);
-    await copyDatabaseArtifact(sourceFile, backupFile);
+    const backupFile = await backupDatabase(sourcePath, backupPath);
     // Keep an ambiguous delivery claim on a later still-eligible day, separate from the removed slot.
     const sourceOccurrence = {
       id: `${owner}:2026-12-01:09:00`,
@@ -680,24 +686,7 @@ describe('isolated D1 backup and restore rehearsal', () => {
     const sourceCurrent = await sourceReminders.read(owner);
     expect(sourceCurrent?.settings.todayOverride?.slots).toEqual([]);
 
-    emptyTarget = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok") } }',
-      d1Databases: { DB: `${databaseId}-reminder` },
-      d1Persist: targetPath,
-    });
-    const emptyDb = await emptyTarget.getD1Database('DB');
-    await emptyDb.prepare('SELECT 1').first();
-    await emptyTarget.dispose();
-    emptyTarget = undefined;
-    const targetFile = await findDatabaseFile(targetPath);
-    await copyDatabaseArtifact(backupFile, targetFile);
-    restored = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok") } }',
-      d1Databases: { DB: `${databaseId}-reminder` },
-      d1Persist: targetPath,
-    });
+    restored = await restoreDatabase(`${databaseId}-reminder`, backupFile, targetPath);
     const restoredDb = await restored.getD1Database('DB');
     const restoredReminders = createReminderStore(restoredDb);
     const foreign = 'synthetic-foreign-reminder-owner';
@@ -799,18 +788,207 @@ describe('isolated D1 backup and restore rehearsal', () => {
     });
   }, 10_000);
 
+  it('preserves Buddy demo migrations 0019–0022 through an isolated SQLite snapshot and restore', async () => {
+    scratch = await mkdtemp(join(tmpdir(), 'buddy-demo-restore-'));
+    const sourcePath = join(scratch, 'source');
+    const backupPath = join(scratch, 'backup');
+    const targetPath = join(scratch, 'target');
+    const dbName = `${databaseId}-demo-restore`;
+    const demoOwner = 'synthetic-demo-restore-owner';
+    const noteDay = '2026-11-30';
+    const noteId = 'synthetic-demo-telegram-note';
+
+    source = isolatedD1(dbName, sourcePath);
+    const sourceDb = await source.getD1Database('DB');
+    await applyMigrations(sourceDb);
+
+    // Exercise the new task command receipts through the application helper.
+    const tasks = createTaskStore(sourceDb);
+    expect(
+      await tasks.add({
+        ownerId: demoOwner,
+        taskId: 'demo-open-task',
+        title: 'Rivedere il piano pilota',
+        dueDate: '2026-12-01',
+        area: 'pilot',
+        createdAt: '2026-11-30T09:00:00.000Z',
+        commandId: 'demo-open-create',
+      }),
+    ).toEqual({ status: 'written' });
+    expect(
+      await tasks.add({
+        ownerId: demoOwner,
+        taskId: 'demo-done-task',
+        title: 'Inviare il riepilogo',
+        createdAt: '2026-11-29T09:00:00.000Z',
+        commandId: 'demo-done-create',
+      }),
+    ).toEqual({ status: 'written' });
+    expect(
+      await tasks.complete({
+        ownerId: demoOwner,
+        taskId: 'demo-done-task',
+        completedAt: '2026-11-30T10:00:00.000Z',
+        commandId: 'demo-done-complete',
+      }),
+    ).toEqual({ status: 'written' });
+
+    await sourceDb
+      .prepare(
+        "INSERT INTO diary(channel,message_id,owner,text,receipt,sent_at,local_day) VALUES('telegram',?,?,?,'sent',?,?)",
+      )
+      .bind(
+        noteId,
+        demoOwner,
+        'Il test pilota locale è iniziato.',
+        Date.parse('2026-11-30T08:30:00Z'),
+        noteDay,
+      )
+      .run();
+    await sourceDb
+      .prepare('INSERT INTO daily_note_days(owner_id,local_day,input_version,final_version) VALUES(?,?,1,1)')
+      .bind(demoOwner, noteDay)
+      .run();
+    await sourceDb
+      .prepare(
+        'INSERT INTO daily_note_revisions(owner_id,local_day,input_version,finalized_at,source_snapshot_json,considerations_json,facts_json) VALUES(?,?,1,?,?,?,?)',
+      )
+      .bind(
+        demoOwner,
+        noteDay,
+        Date.parse('2026-11-30T23:00:00Z'),
+        JSON.stringify([
+          {
+            messageId: noteId,
+            sentAt: Date.parse('2026-11-30T08:30:00Z'),
+            text: 'Il test pilota locale è iniziato.',
+          },
+        ]),
+        JSON.stringify({ text: 'Avvio del pilota locale.' }),
+        JSON.stringify([
+          { type: 'progress', description: 'Il test pilota locale è iniziato.', sourceNoteId: noteId },
+        ]),
+      )
+      .run();
+
+    const intents = createDiaryIntentStore(sourceDb);
+    expect(
+      await intents.getOrCreate({
+        ownerId: demoOwner,
+        messageId: 'demo-clarify-message',
+        intent: 'clarify',
+        text: 'Ho spostato la riunione al martedì.',
+        sentAt: Date.parse('2026-11-30T11:00:00Z'),
+        localDay: noteDay,
+        now: Date.parse('2026-11-30T11:01:00Z'),
+      }),
+    ).toMatchObject({ intent: 'clarify', text: 'Ho spostato la riunione al martedì.', localDay: noteDay });
+    expect(
+      await intents.choose({
+        ownerId: demoOwner,
+        messageId: 'demo-clarify-message',
+        choice: 'save',
+        now: Date.parse('2026-11-30T11:02:00Z'),
+      }),
+    ).toMatchObject({ accepted: true, record: { choice: 'save' } });
+    await sourceDb
+      .prepare(
+        "INSERT INTO diary_briefing_claims(owner_id,local_day,slot,claimed_at,outcome,recorded_at) VALUES(?,?,'evening',?,'unknown',?)",
+      )
+      .bind(demoOwner, noteDay, '2026-11-30T19:00:00.000Z', '2026-11-30 19:01:00')
+      .run();
+
+    // Snapshot the complete D1 artifact, which includes every table created or altered by 0019–0022.
+    const backupFile = await backupDatabase(sourcePath, backupPath);
+    await source.dispose();
+    source = undefined;
+    restored = await restoreDatabase(dbName, backupFile, targetPath);
+    const restoredDb = await restored.getD1Database('DB');
+
+    const restoredTasks = createTaskStore(restoredDb);
+    expect(await restoredTasks.list(demoOwner, { status: 'open' })).toMatchObject([
+      { id: 'demo-open-task', title: 'Rivedere il piano pilota' },
+    ]);
+    expect(await restoredTasks.list(demoOwner, { status: 'completed' })).toMatchObject([
+      { id: 'demo-done-task', title: 'Inviare il riepilogo' },
+    ]);
+    expect(
+      await restoredTasks.add({
+        ownerId: demoOwner,
+        taskId: 'demo-open-task',
+        title: 'Rivedere il piano pilota',
+        dueDate: '2026-12-01',
+        area: 'pilot',
+        createdAt: '2026-11-30T09:00:00.000Z',
+        commandId: 'demo-open-create',
+      }),
+    ).toEqual({ status: 'replay' });
+    expect(await restoredTasks.list(demoOwner, { status: 'all' })).toHaveLength(2);
+
+    expect(await createDailyNoteStore(restoredDb).readLatest(demoOwner, noteDay)).toMatchObject({
+      version: 1,
+      considerations: { text: 'Avvio del pilota locale.' },
+      sourceSnapshot: [{ messageId: noteId, text: 'Il test pilota locale è iniziato.' }],
+      facts: [{ sourceNoteId: noteId, description: 'Il test pilota locale è iniziato.' }],
+    });
+    expect(
+      await createDiaryIntentStore(restoredDb).read(
+        demoOwner,
+        'demo-clarify-message',
+        Date.parse('2026-11-30T12:00:00Z'),
+      ),
+    ).toMatchObject({
+      intent: 'clarify',
+      choice: 'save',
+      text: 'Ho spostato la riunione al martedì.',
+      localDay: noteDay,
+    });
+    expect(
+      await createDiaryIntentStore(restoredDb).choose({
+        ownerId: demoOwner,
+        messageId: 'demo-clarify-message',
+        choice: 'today',
+        now: Date.parse('2026-11-30T12:01:00Z'),
+      }),
+    ).toMatchObject({ accepted: false, record: { choice: 'save' } });
+    const recoveredClaim = await restoredDb
+      .prepare('SELECT outcome FROM diary_briefing_claims WHERE owner_id=? AND local_day=? AND slot=?')
+      .bind(demoOwner, noteDay, 'evening')
+      .first();
+    expect(recoveredClaim).toEqual({ outcome: 'unknown' });
+
+    let sends = 0;
+    await dispatchDiaryBriefing({
+      db: restoredDb,
+      ownerId: demoOwner,
+      now: new Date('2026-11-30T19:05:00.000Z'),
+      timeZone: 'UTC',
+      slots: { evening: '19:00' },
+      send: async () => {
+        sends += 1;
+      },
+      eveningRecap: async () => ({
+        text: 'Avvio del pilota locale.',
+        version: 1,
+        facts: [{ type: 'progress', description: 'Il test pilota locale è iniziato.', sourceNoteId: noteId }],
+      }),
+    });
+    expect(sends).toBe(0);
+    expect(
+      await restoredDb
+        .prepare('SELECT COUNT(*) AS count FROM tasks WHERE owner_id=?')
+        .bind(demoOwner)
+        .first(),
+    ).toEqual({ count: 2 });
+  }, 20_000);
+
   it('exports and atomically restores reminder history beyond 500 receipts and claims', async () => {
     scratch = await mkdtemp(join(tmpdir(), 'buddy-reminder-long-history-'));
     const sourcePath = join(scratch, 'source');
     const targetPath = join(scratch, 'target');
     const longOwner = 'synthetic-reminder-long-history-owner';
     const dbName = `${databaseId}-reminder-long-history`;
-    source = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok") } }',
-      d1Databases: { DB: dbName },
-      d1Persist: sourcePath,
-    });
+    source = isolatedD1(dbName, sourcePath);
     const sourceDb = await source.getD1Database('DB');
     await applyMigrations(sourceDb);
     const policy = {
@@ -869,12 +1047,7 @@ describe('isolated D1 backup and restore rehearsal', () => {
       exported.claims[0]?.occurrenceId.localeCompare(exported.claims.at(-1)!.occurrenceId),
     ).toBeGreaterThan(0);
 
-    emptyTarget = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok") } }',
-      d1Databases: { DB: dbName },
-      d1Persist: targetPath,
-    });
+    emptyTarget = isolatedD1(dbName, targetPath);
     const targetDb = await emptyTarget.getD1Database('DB');
     await applyMigrations(targetDb);
     const foreign = 'synthetic-reminder-long-history-foreign-owner';
@@ -922,12 +1095,7 @@ describe('isolated D1 backup and restore rehearsal', () => {
     scratch = await mkdtemp(join(tmpdir(), 'buddy-reminder-oversized-history-'));
     const targetPath = join(scratch, 'target');
     const oversizedOwner = 'synthetic-reminder-oversized-history-owner';
-    emptyTarget = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok") } }',
-      d1Databases: { DB: `${databaseId}-reminder-oversized-history` },
-      d1Persist: targetPath,
-    });
+    emptyTarget = isolatedD1(`${databaseId}-reminder-oversized-history`, targetPath);
     const db = await emptyTarget.getD1Database('DB');
     await applyMigrations(db);
     const settings = {
@@ -950,12 +1118,7 @@ describe('isolated D1 backup and restore rehearsal', () => {
   it('serializes overlapping reminder recovery commits against the preflight target', async () => {
     scratch = await mkdtemp(join(tmpdir(), 'buddy-reminder-race-'));
     const targetPath = join(scratch, 'target');
-    emptyTarget = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("ok") } }',
-      d1Databases: { DB: `${databaseId}-reminder-race` },
-      d1Persist: targetPath,
-    });
+    emptyTarget = isolatedD1(`${databaseId}-reminder-race`, targetPath);
     const db = await emptyTarget.getD1Database('DB');
     await applyMigrations(db);
 

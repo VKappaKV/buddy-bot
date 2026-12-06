@@ -49,6 +49,7 @@
   let conversation: HTMLDivElement | null = null;
   let messages = $state<Message[]>([]);
   let typing = $state(false);
+  let textDraft = '';
   let followingLatest = true;
   let replyTimer: ReturnType<typeof setTimeout> | undefined;
   const pendingReplies: Reply[] = [];
@@ -103,8 +104,11 @@
   }
 
   function selectInput(next: InputKind) {
-    if (next === 'voice' && kind !== next) draft = voiceExample.text;
-    kind = next;
+    if (kind !== next) {
+      if (next === 'voice') textDraft = draft;
+      draft = next === 'voice' ? voiceExample.text : textDraft;
+      kind = next;
+    }
     options.open = false;
     textarea.focus();
   }
@@ -127,7 +131,7 @@
       postMessage({ type: 'outgoing', kind, text }, replies, moveFocus);
     }
     options.open = false;
-    draft = '';
+    draft = kind === 'voice' ? textDraft : '';
     kind = 'text';
   }
 

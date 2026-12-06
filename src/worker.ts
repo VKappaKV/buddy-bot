@@ -1,16 +1,28 @@
 import { createMemoryState } from '@chat-adapter/state-memory';
 import { createTelegramAdapter, TelegramAdapter, type TelegramMessage } from '@chat-adapter/telegram';
 import { createWhatsAppAdapter, WhatsAppAdapter } from '@chat-adapter/whatsapp';
-import { Chat, ConsoleLogger, type WebhookOptions } from 'chat';
+import {
+  Actions,
+  Button,
+  Card,
+  Chat,
+  ConsoleLogger,
+  type CardElement,
+  type SlashCommandEvent,
+  type WebhookOptions,
+} from 'chat';
 import { Effect } from 'effect';
-import { capture, cloudflareDiary, listDiaryDay } from './capture.ts';
-import { finalizeClosedDays } from './daily-finalization.ts';
-import { createDailyNoteStore } from './daily-note-store.ts';
-import { showDailyNote } from './daily-note-view.ts';
-import { createDailySummarizerGate } from './daily-summarizer-gate.ts';
-import { createDailySummarizer } from './daily-summarizer.ts';
-import { correctDiaryEntry } from './diary-correction.ts';
-import { handleGoalCommand } from './goal-command.ts';
+import { localDay as diaryDayAt, zoneFormatter } from './calendar.ts';
+import { capture, cloudflareDiary, listDiaryDay, type RouteDiaryText } from './diary/capture.ts';
+import { finalizeClosedDays, prepareEveningRecap } from './daily/finalization.ts';
+import { createDailyNoteStore } from './daily/note/store.ts';
+import { showDailyNote } from './daily/note/view.ts';
+import { createDailySummarizerGate } from './daily/summarizer/gate.ts';
+import { createDailySummarizer } from './daily/summarizer/provider.ts';
+import { dispatchDiaryBriefing } from './diary/briefing.ts';
+import { correctDiaryEntry } from './diary/correction.ts';
+import { classifyDiaryIntent, createDiaryIntentStore } from './diary/intent.ts';
+import { handleGoalCommand } from './goal/command.ts';
 import {
   disconnectIntegration,
   integrationResources,
@@ -21,22 +33,28 @@ import {
   showIntegrationEvidence,
   showIntegrations,
   type IntegrationEnv,
-} from './integrations.ts';
-import { handlePeriodReport, periodRangeForDay, refreshPeriodReport } from './period-report-command.ts';
-import { createPeriodReportStore } from './period-report-store.ts';
-import { handleReminderCommand } from './reminder-command.ts';
-import { dispatchReminders } from './reminder-dispatch.ts';
-import { createReminderStore } from './reminder-store.ts';
-import { transcribeVoice, WorkersAIQuotaExhausted } from './transcription.ts';
-import { createVoiceDeferredStore } from './voice-deferred-store.ts';
-import { decodeVoiceJob, downloadTelegramVoice, type VoiceJob } from './voice-job.ts';
+} from './integration/commands.ts';
+import { handlePeriodReport, periodRangeForDay, refreshPeriodReport } from './period-report/command.ts';
+import { createPeriodReportStore } from './period-report/store.ts';
+import { handleReminderCommand } from './reminder/command.ts';
+import { dispatchReminders } from './reminder/dispatch.ts';
+import { createReminderStore } from './reminder/store.ts';
+import { showStatus } from './diary/status-command.ts';
+import { handleTaskCommand, showTasks } from './task/command.ts';
+import { transcribeVoice, WorkersAIQuotaExhausted } from './voice/transcription.ts';
+import { createVoiceDeferredStore } from './voice/deferred-store.ts';
+import type { VoiceFence } from './voice/fence.ts';
+import { decodeVoiceJob, downloadTelegramVoice, type VoiceJob } from './voice/job.ts';
 
 interface Env extends IntegrationEnv {
   DAILY_SUMMARIZER?: Fetcher;
+  DIARY_INTENT_CLASSIFIER?: Fetcher;
   PILOT_VOICE_TRANSCRIBER?: Fetcher;
   BUDDY_STT_ACCOUNT_ID?: string;
   BUDDY_STT_API_TOKEN?: string;
   BUDDY_DIARY_TIME_ZONE?: string;
+  BUDDY_BRIEFING_MORNING?: string;
+  BUDDY_BRIEFING_EVENING?: string;
   TELEGRAM_USER?: string;
   TELEGRAM_PAIR_CODE?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
@@ -72,21 +90,6 @@ class QueueTelegramAdapter extends TelegramAdapter {
     if (telegramMessage.voice || telegramMessage.audio) return;
     super.startTypingForPrivateMessage(telegramMessage, threadId, options);
   }
-}
-
-function diaryDayAt(epochMs: number, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(epochMs);
-  const part = (type: string) => parts.find((item) => item.type === type)?.value;
-  const year = part('year');
-  const month = part('month');
-  const day = part('day');
-  if (!year || !month || !day) throw new Error('Unable to derive diary day');
-  return `${year}-${month}-${day}`;
 }
 
 function epochMs(value: unknown): number | undefined {
@@ -128,6 +131,7 @@ function decodeDiaryCursor(token: string, day: string): { sentAt: number; messag
 type TelegramRawMessage = {
   chat?: { type?: unknown; id?: unknown };
   date?: unknown;
+  text?: unknown;
   message_id?: unknown;
   reply_to_message?: { message_id?: unknown; chat?: { id?: unknown; type?: unknown } };
   caption?: unknown;
@@ -157,9 +161,19 @@ async function telegramOwner(env: Env): Promise<string | null> {
     .first<string>('user_id');
 }
 
+function createTelegramSummarizer(env: Env) {
+  return (
+    env.DAILY_SUMMARIZER &&
+    createDailySummarizer({
+      service: env.DAILY_SUMMARIZER,
+      gate: createDailySummarizerGate(env.DB),
+      now: Date.now,
+    })
+  );
+}
+
 async function finalizeTelegramDiary(env: Env, ownerId: string, tick: Date): Promise<void> {
-  const summarizer = env.DAILY_SUMMARIZER;
-  if (!summarizer) return;
+  const provider = createTelegramSummarizer(env);
   const today = diaryDayAt(tick.getTime(), env.BUDDY_DIARY_TIME_ZONE || defaultDiaryTimeZone);
   const closed = await finalizeClosedDays({
     store: createDailyNoteStore(env.DB),
@@ -169,11 +183,7 @@ async function finalizeTelegramDiary(env: Env, ownerId: string, tick: Date): Pro
     limit: 1,
     sourceLimit: 500,
     leaseMs: 60_000,
-    provider: createDailySummarizer({
-      service: summarizer,
-      gate: createDailySummarizerGate(env.DB),
-      now: Date.now,
-    }),
+    provider,
   });
   const finalized = closed.find((outcome) => outcome.status === 'finalized');
   if (!finalized) return;
@@ -182,6 +192,40 @@ async function finalizeTelegramDiary(env: Env, ownerId: string, tick: Date): Pro
     const range = periodRangeForDay(cadence, finalized.localDay);
     if (range.endDayExclusive <= today) await refreshPeriodReport({ store, ownerId, range, today });
   }
+}
+
+async function sendDiaryBriefings(env: Env, ownerId: string, tick: Date): Promise<void> {
+  if (!env.BUDDY_BRIEFING_MORNING && !env.BUDDY_BRIEFING_EVENING) return;
+  await dispatchDiaryBriefing({
+    db: env.DB,
+    ownerId,
+    now: tick,
+    timeZone: env.BUDDY_DIARY_TIME_ZONE || defaultDiaryTimeZone,
+    slots: { morning: env.BUDDY_BRIEFING_MORNING, evening: env.BUDDY_BRIEFING_EVENING },
+    async send(reply) {
+      const adapter = telegramAdapter(env);
+      await adapter.postMessage(await adapter.openDM(ownerId), reply);
+    },
+    async eveningRecap(localDay) {
+      const version = await env.DB.prepare(
+        'SELECT input_version FROM daily_note_days WHERE owner_id=? AND local_day=?',
+      )
+        .bind(ownerId, localDay)
+        .first<number>('input_version');
+      if (version === null) return { text: '', facts: [], version };
+      const recap = await prepareEveningRecap({
+        store: createDailyNoteStore(env.DB),
+        ownerId,
+        localDay,
+        version,
+        now: Date.now,
+        provider: createTelegramSummarizer(env),
+        leaseMs: 60_000,
+        sourceLimit: 500,
+      });
+      return recap && { ...recap, version };
+    },
+  });
 }
 
 async function telegramOwnerCommand(raw: unknown, ownerId: string, env: Env) {
@@ -200,6 +244,138 @@ async function telegramOwnerCommand(raw: unknown, ownerId: string, env: Env) {
     return undefined;
   if ((await telegramOwner(env)) !== ownerId) return undefined;
   return { ownerId, commandId: `${ownerId}:${message.message_id}`, sentAt: message.date * 1_000 };
+}
+
+type OwnerCommand = NonNullable<Awaited<ReturnType<typeof telegramOwnerCommand>>>;
+
+function ownerReplyMessageId(raw: unknown, ownerId: string): string | undefined {
+  const original = telegramRawMessage(raw)?.reply_to_message;
+  const id = original?.message_id;
+  if (
+    original?.chat?.type === 'private' &&
+    String(original.chat.id) === ownerId &&
+    typeof id === 'number' &&
+    Number.isSafeInteger(id) &&
+    id > 0
+  )
+    return `${ownerId}:${id}`;
+  return undefined;
+}
+
+async function todayDiaryReply(
+  env: Env,
+  ownerId: string,
+  localDay: string,
+  timeZone: string,
+  args = '',
+): Promise<string | undefined> {
+  const after = args ? decodeDiaryCursor(args, localDay) : undefined;
+  const result = await Effect.runPromise(
+    listDiaryDay(
+      { channel: 'telegram', userId: ownerId, localDay, after },
+      { testUser: env.TELEGRAM_USER },
+    ).pipe(Effect.provide(cloudflareDiary(env.DB))),
+  );
+  if (!result) return undefined;
+  if (args && !after) return 'Pagina non valida. Usa /oggi per aprire il diario di oggi.';
+  if (!result.entries.length) return 'Oggi non hai ancora annotato nulla.';
+  const formatTime = zoneFormatter(timeZone, 'clock');
+  const lines = result.entries.map((entry) => `${formatTime.format(entry.sentAt)} — ${entry.text}`);
+  const next = result.next
+    ? `\n\nContinua: /oggi ${encodeDiaryCursor(localDay, result.next.sentAt, result.next.messageId)}`
+    : '';
+  return `Diario di oggi (${localDay}):\n\n${lines.join('\n\n')}${next}`;
+}
+
+function createDiaryTextRoute(
+  env: Env,
+  send: (reply: string | CardElement) => Promise<unknown>,
+  voiceFence?: VoiceFence,
+): RouteDiaryText {
+  const classifier = env.DIARY_INTENT_CLASSIFIER;
+  const store = createDiaryIntentStore(env.DB);
+  return async ({ id, userId, text, sentAt, localDay }) => {
+    if (sentAt === undefined || !localDay) return undefined;
+    const existing = await store.read(userId, id);
+    if (!existing && !classifier) return undefined;
+    const record =
+      existing ??
+      (await store.getOrCreate({
+        ownerId: userId,
+        messageId: id,
+        intent: await classifyDiaryIntent(text, classifier),
+        voiceFence,
+        text,
+        sentAt,
+        localDay,
+      }));
+    if (!record) throw new Error('Diary intent could not be recorded');
+    if (record.intent === 'save') return undefined;
+    if (record.intent === 'tasks') {
+      const reply = await showTasks(env.DB, userId);
+      return () => send(reply);
+    }
+    if (record.intent === 'today') {
+      const reply = await todayDiaryReply(
+        env,
+        userId,
+        localDay,
+        env.BUDDY_DIARY_TIME_ZONE || defaultDiaryTimeZone,
+      );
+      return async () => {
+        if (reply) await send(reply);
+      };
+    }
+    if (!record.text || record.choice) return async () => {};
+    return () =>
+      send(
+        Card({
+          title: 'Vuoi vedere gli appunti di oggi o salvare questo messaggio?',
+          children: [
+            Actions([
+              Button({ id: 'diary-today', label: 'Mostra gli appunti', value: id }),
+              Button({ id: 'diary-save', label: 'Salva come appunto', value: id }),
+            ]),
+          ],
+        }),
+      );
+  };
+}
+
+async function finishDiaryChoice(
+  env: Env,
+  ownerId: string,
+  messageId: string,
+  choice: 'save' | 'today',
+  send: (reply: string) => Promise<unknown>,
+  confirmSave = send,
+) {
+  const store = createDiaryIntentStore(env.DB);
+  const result = await store.choose({ ownerId, messageId, choice });
+  if (!result.accepted) {
+    await send(
+      result.record?.choice
+        ? 'Hai già scelto per questo messaggio.'
+        : 'Non trovo un chiarimento attivo. Inviami di nuovo l’appunto oppure usa /oggi.',
+    );
+    return;
+  }
+  if (choice === 'today') {
+    const timeZone = env.BUDDY_DIARY_TIME_ZONE || defaultDiaryTimeZone;
+    const reply = await todayDiaryReply(env, ownerId, diaryDayAt(Date.now(), timeZone), timeZone);
+    if (reply) await send(reply);
+  } else if (result.payload) {
+    await Effect.runPromise(
+      capture(
+        { channel: 'telegram', id: messageId, userId: ownerId, ...result.payload },
+        undefined,
+        { testUser: env.TELEGRAM_USER },
+        confirmSave,
+        async () => '',
+      ).pipe(Effect.provide(cloudflareDiary(env.DB))),
+    );
+    await store.completeSave(ownerId, messageId);
+  }
 }
 
 function telegramAdapter(env: Env) {
@@ -247,6 +423,12 @@ async function processVoiceJob(
   adapter: ReturnType<typeof telegramAdapter>,
   leaseToken?: string,
 ): Promise<'processed' | 'quota' | 'retry'> {
+  const voiceFence = {
+    ownerId: job.userId,
+    messageId: job.messageId,
+    fixedOwnerId: env.TELEGRAM_USER,
+    leaseToken,
+  };
   return Effect.runPromise(
     capture(
       {
@@ -270,15 +452,13 @@ async function processVoiceJob(
           env.BUDDY_STT_API_TOKEN,
           env.PILOT_VOICE_TRANSCRIBER,
         ),
-    ).pipe(
-      Effect.provide(
-        cloudflareDiary(env.DB, {
-          ownerId: job.userId,
-          messageId: job.messageId,
-          fixedOwnerId: env.TELEGRAM_USER,
-          leaseToken,
-        }),
+      createDiaryTextRoute(
+        env,
+        (reply) => adapter.postMessage(job.threadId, reply, job.messageId),
+        voiceFence,
       ),
+    ).pipe(
+      Effect.provide(cloudflareDiary(env.DB, voiceFence)),
       Effect.match({
         onFailure: (failure) =>
           failure._tag === 'VoiceFailure' && failure.cause instanceof WorkersAIQuotaExhausted
@@ -487,185 +667,156 @@ export default {
     const diaryTimeZone = env.BUDDY_DIARY_TIME_ZONE || defaultDiaryTimeZone;
     if (channel === 'telegram') {
       // Validate the configured IANA zone before handling Telegram flows.
-      new Intl.DateTimeFormat('en-CA', { timeZone: diaryTimeZone }).format(0);
-    }
+      zoneFormatter(diaryTimeZone);
+      const onOwnerCommand = (
+        name: string,
+        handle: (command: OwnerCommand, event: SlashCommandEvent) => string | void | Promise<string | void>,
+      ) => {
+        chat.onSlashCommand(name, async (event) => {
+          const command = await telegramOwnerCommand(event.raw, event.user.userId, env);
+          if (!command) return;
+          const reply = await handle(command, event);
+          if (reply !== undefined) await event.channel.post(reply);
+        });
+      };
 
-    if (channel === 'telegram') {
-      chat.onSlashCommand('/integrazioni', async (event) => {
-        const command = await telegramOwnerCommand(event.raw, event.user.userId, env);
-        if (command) await event.channel.post(await showIntegrations(env, command.ownerId));
-      });
-      chat.onSlashCommand('/evidenze', async (event) => {
-        const command = await telegramOwnerCommand(event.raw, event.user.userId, env);
-        if (command)
-          await event.channel.post(await showIntegrationEvidence(env, command.ownerId, event.text));
-      });
-      chat.onSlashCommand('/collega', async (event) => {
-        const command = await telegramOwnerCommand(event.raw, event.user.userId, env);
-        if (command) await event.channel.post(await launchIntegration(env, command.ownerId, event.text));
-      });
+      onOwnerCommand('/integrazioni', ({ ownerId }) => showIntegrations(env, ownerId));
+      onOwnerCommand('/evidenze', ({ ownerId }, { text }) => showIntegrationEvidence(env, ownerId, text));
+      onOwnerCommand('/collega', ({ ownerId }, { text }) => launchIntegration(env, ownerId, text));
       for (const [name, action] of [
         ['/risorse', 'browse'],
         ['/segui', 'select'],
         ['/rimuovirisorsa', 'remove'],
       ] as const) {
-        chat.onSlashCommand(name, async (event) => {
-          const command = await telegramOwnerCommand(event.raw, event.user.userId, env);
-          if (command)
-            await event.channel.post(
-              await integrationResources(env, { ...command, action, args: event.text }),
-            );
-        });
-      }
-      chat.onSlashCommand('/scollega', async (event) => {
-        const command = await telegramOwnerCommand(event.raw, event.user.userId, env);
-        if (command)
-          await event.channel.post(await disconnectIntegration(env, { ...command, args: event.text }));
-      });
-      chat.onSlashCommand('/giorno', async (event) => {
-        const command = await telegramOwnerCommand(event.raw, event.user.userId, env);
-        if (!command) return;
-        await event.channel.post(
-          await showDailyNote(env.DB, {
-            ownerId: command.ownerId,
-            today: diaryDayAt(command.sentAt, diaryTimeZone),
-            timeZone: diaryTimeZone,
-            args: event.text,
-          }),
+        onOwnerCommand(name, (command, { text }) =>
+          integrationResources(env, { ...command, action, args: text }),
         );
-      });
-      chat.onSlashCommand('/vocali', async (event) => {
-        const command = await telegramOwnerCommand(event.raw, event.user.userId, env);
-        if (!command) return;
+      }
+      onOwnerCommand('/scollega', (command, { text }) =>
+        disconnectIntegration(env, { ...command, args: text }),
+      );
+      onOwnerCommand('/giorno', ({ ownerId, sentAt }, { text }) =>
+        showDailyNote(env.DB, {
+          ownerId,
+          today: diaryDayAt(sentAt, diaryTimeZone),
+          timeZone: diaryTimeZone,
+          args: text,
+        }),
+      );
+      onOwnerCommand('/vocali', async ({ ownerId }) => {
         const store = createVoiceDeferredStore(env.DB);
         const [{ pending, expired }, blockedUntil] = await Promise.all([
-          store.counts(command.ownerId),
-          store.getQuotaUntil(command.ownerId, Date.now()),
+          store.counts(ownerId),
+          store.getQuotaUntil(ownerId, Date.now()),
         ]);
         const retryAfter =
           blockedUntil === null
             ? ''
             : `\nNuovi tentativi dopo ${new Intl.DateTimeFormat('it-IT', { timeZone: diaryTimeZone, dateStyle: 'short', timeStyle: 'short' }).format(blockedUntil)}.`;
-        await event.channel.post(
-          `Vocali in attesa · ${pending}\nVocali scaduti da reinviare · ${expired}${retryAfter}`,
+        return `Vocali in attesa · ${pending}\nVocali scaduti da reinviare · ${expired}${retryAfter}`;
+      });
+      onOwnerCommand('/salva', async ({ ownerId }, { raw, channel }) => {
+        const originalId = ownerReplyMessageId(raw, ownerId);
+        if (!originalId) return 'Rispondi con /salva al tuo messaggio originale da chiarire.';
+        await finishDiaryChoice(
+          env,
+          ownerId,
+          originalId,
+          'save',
+          (reply) => channel.post(reply),
+          (reply) => telegramAdapter(env).postMessage(channel.id, reply, originalId),
         );
       });
-      chat.onSlashCommand('/correggi', async (event) => {
-        const command = await telegramOwnerCommand(event.raw, event.user.userId, env);
-        if (!command) return;
-        const original = telegramRawMessage(event.raw)?.reply_to_message;
+      onOwnerCommand('/correggi', async ({ ownerId, commandId, sentAt }, event) => {
         const text = event.text.trim();
-        if (
-          !text ||
-          original?.chat?.type !== 'private' ||
-          String(original.chat.id) !== command.ownerId ||
-          typeof original.message_id !== 'number' ||
-          !Number.isSafeInteger(original.message_id) ||
-          original.message_id < 1
-        ) {
-          await event.channel.post(
-            'Rispondi alla tua annotazione originale con /correggi e il testo aggiornato.',
-          );
-          return;
-        }
+        const sourceMessageId = ownerReplyMessageId(event.raw, ownerId);
+        if (!text || !sourceMessageId)
+          return 'Rispondi alla tua annotazione originale con /correggi e il testo aggiornato.';
         const result = await correctDiaryEntry(env.DB, {
-          ownerId: command.ownerId,
-          commandId: command.commandId,
-          sourceMessageId: `${command.ownerId}:${original.message_id}`,
-          at: command.sentAt,
+          ownerId,
+          commandId,
+          sourceMessageId,
+          at: sentAt,
           text,
         });
-        await event.channel.post(
-          result === 'missing'
-            ? 'Non trovo un’annotazione correggibile per quel messaggio.'
-            : result === 'unchanged'
-              ? 'L’annotazione non è cambiata.'
-              : 'Annotazione corretta.',
-        );
+        return result === 'missing'
+          ? 'Non trovo un’annotazione correggibile per quel messaggio.'
+          : result === 'unchanged'
+            ? 'L’annotazione non è cambiata.'
+            : 'Annotazione corretta.';
       });
-      chat.onSlashCommand('/obiettivi', async (event) => {
-        const command = await telegramOwnerCommand(event.raw, event.user.userId, env);
-        if (!command) return;
-        const reply = await handleGoalCommand({
+      onOwnerCommand('/obiettivi', (command, { text }) =>
+        handleGoalCommand({
           ...command,
           db: env.DB,
           localDay: diaryDayAt(command.sentAt, diaryTimeZone),
-          args: event.text.trim(),
-        });
-        await event.channel.post(reply);
-      });
-      chat.onSlashCommand('/promemoria', async (event) => {
-        const command = await telegramOwnerCommand(event.raw, event.user.userId, env);
-        if (!command) return;
-        const reply = await handleReminderCommand({
+          args: text.trim(),
+        }),
+      );
+      onOwnerCommand('/status', ({ ownerId, sentAt }, { text }) =>
+        showStatus({ db: env.DB, ownerId, area: text, localDay: diaryDayAt(sentAt, diaryTimeZone) }),
+      );
+      onOwnerCommand('/attivita', (command, { text }) =>
+        handleTaskCommand({ ...command, db: env.DB, args: text }),
+      );
+      onOwnerCommand('/promemoria', (command, { text }) =>
+        handleReminderCommand({
           ...command,
           store: createReminderStore(env.DB),
           defaultTimeZone: diaryTimeZone,
-          args: event.text.trim(),
-        });
-        await event.channel.post(reply);
-      });
+          args: text.trim(),
+        }),
+      );
       for (const [name, cadence] of [
         ['/settimana', 'week'],
         ['/mese', 'month'],
       ] as const) {
-        chat.onSlashCommand(name, async (event) => {
-          const command = await telegramOwnerCommand(event.raw, event.user.userId, env);
-          if (!command) return;
-          const reply = await handlePeriodReport({
+        onOwnerCommand(name, ({ ownerId, sentAt }, { text }) =>
+          handlePeriodReport({
             store: createPeriodReportStore(env.DB),
-            ownerId: command.ownerId,
+            ownerId,
             cadence,
-            today: diaryDayAt(command.sentAt, diaryTimeZone),
-            args: event.text,
-          });
-          await event.channel.post(reply);
-        });
-      }
-      chat.onSlashCommand('/oggi', async (event) => {
-        const telegramMessage = telegramRawMessage(event.raw);
-        if (telegramMessage?.chat?.type !== 'private') return;
-        const sentAt = typeof telegramMessage.date === 'number' ? telegramMessage.date * 1000 : undefined;
-        if (sentAt === undefined || !Number.isSafeInteger(sentAt) || sentAt < 0) return;
-        const localDay = diaryDayAt(sentAt, diaryTimeZone);
-        const args = event.text.trim();
-        const after = args ? decodeDiaryCursor(args, localDay) : undefined;
-        const result = await Effect.runPromise(
-          listDiaryDay({ channel: 'telegram', userId: event.user.userId, localDay, after }, policy).pipe(
-            Effect.provide(diary),
-          ),
+            today: diaryDayAt(sentAt, diaryTimeZone),
+            args: text,
+          }),
         );
-        if (!result) return;
-        if (args && !after) {
-          await event.channel.post('Pagina non valida. Usa /oggi per aprire il diario di oggi.');
+      }
+      onOwnerCommand('/oggi', ({ ownerId, sentAt }, { text }) =>
+        todayDiaryReply(env, ownerId, diaryDayAt(sentAt, diaryTimeZone), diaryTimeZone, text.trim()),
+      );
+      chat.onAction(['diary-today', 'diary-save'], async (event) => {
+        const thread = event.thread;
+        const telegram = event.adapter;
+        if (!(telegram instanceof TelegramAdapter)) return;
+        const ownerId = event.user.userId;
+        const messageId = event.value;
+        const raw = telegramRawMessage(event.raw);
+        if (!thread || !messageId || raw?.chat?.type !== 'private' || String(raw.chat.id) !== ownerId) return;
+        const [originalChatId, originalId, extra] = messageId.split(':');
+        if (originalChatId !== ownerId || !/^[1-9]\d{0,15}$/u.test(originalId ?? '') || extra !== undefined)
           return;
-        }
-        if (result.entries.length === 0) {
-          await event.channel.post('Oggi non hai ancora annotato nulla.');
-          return;
-        }
-        const lines = result.entries.map((entry) => {
-          const time = new Intl.DateTimeFormat('it-IT', {
-            timeZone: diaryTimeZone,
-            hour: '2-digit',
-            minute: '2-digit',
-          }).format(entry.sentAt);
-          return `${time} — ${entry.text}`;
-        });
-        const next = result.next
-          ? `\n\nContinua: /oggi ${encodeDiaryCursor(localDay, result.next.sentAt, result.next.messageId)}`
-          : '';
-        await event.channel.post(`Diario di oggi (${localDay}):\n\n${lines.join('\n\n')}${next}`);
+        if ((await telegramOwner(env)) !== ownerId) return;
+        await finishDiaryChoice(
+          env,
+          ownerId,
+          messageId,
+          event.actionId === 'diary-save' ? 'save' : 'today',
+          (reply) => thread.post(reply),
+          (reply) => telegram.postMessage(event.threadId, reply, messageId),
+        );
       });
     }
     let persisted = true;
     chat.onDirectMessage(async (thread, message) => {
       if (message.author.isBot || message.metadata.edited) return;
       const audio = message.attachments.find((attachment) => attachment.type === 'audio');
-      const text = channel === 'whatsapp' && audio ? '' : message.text;
+      const raw = channel === 'telegram' ? telegramRawMessage(message.raw) : undefined;
+      const originalText = typeof raw?.text === 'string' ? raw.text : raw?.caption;
+      const text =
+        channel === 'whatsapp' && audio ? '' : typeof originalText === 'string' ? originalText : message.text;
+      const privateTelegram = raw?.chat?.type === 'private' && String(raw.chat.id) === message.author.userId;
       const sentAt = channel === 'telegram' ? epochMs(message.metadata.dateSent) : undefined;
       if (channel === 'telegram' && env.VOICE_QUEUE && audio && sentAt !== undefined) {
-        const raw = telegramRawMessage(message.raw);
         const media = telegramVoiceFile(raw);
         const owner = await telegramOwner(env);
         if (
@@ -686,7 +837,7 @@ export default {
             threadId: thread.id,
             userId: message.author.userId,
             ...media,
-            caption: typeof raw.caption === 'string' ? raw.caption : message.text,
+            caption: text,
             sentAt,
             localDay: diaryDayAt(sentAt, diaryTimeZone),
           });
@@ -719,6 +870,7 @@ export default {
               env.BUDDY_STT_API_TOKEN,
               env.PILOT_VOICE_TRANSCRIBER,
             ),
+          privateTelegram ? createDiaryTextRoute(env, (reply) => thread.reply(message, reply)) : undefined,
         ).pipe(Effect.provide(diary)),
       );
     });
@@ -752,12 +904,15 @@ export default {
       throw new Error(queueSetupFailure);
     }
   },
-  async scheduled(_controller, env) {
+  async scheduled(controller, env) {
     let ownerId: string | null;
     try {
       ownerId = await telegramOwner(env);
       if (!ownerId) {
-        await recoverDeferredVoice(env, null);
+        await Promise.all([
+          recoverDeferredVoice(env, null),
+          createDiaryIntentStore(env.DB).cleanupExpired(Date.now(), 50),
+        ]);
         return;
       }
     } catch {
@@ -781,8 +936,10 @@ export default {
           },
         }),
         finalizeTelegramDiary(env, ownerId, now),
+        sendDiaryBriefings(env, ownerId, new Date(controller.scheduledTime)),
         runIntegrationEvidence(env, ownerId),
         recoverDeferredVoice(env, ownerId),
+        createDiaryIntentStore(env.DB).cleanupExpired(now.getTime(), 50),
       ]);
     } catch {
       throw new Error(scheduledFailure);
