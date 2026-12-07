@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node", "@cloudflare/workers-types"]
   },
-  "include": ["test/**/*.test.ts"]
+  "include": ["test/**/*.test.ts", "scripts/admin-tui/**/*.ts"]
 }

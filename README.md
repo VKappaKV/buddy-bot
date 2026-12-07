@@ -45,7 +45,25 @@ The variable definitions and defaults are in [.env.schema](.env.schema). Keep ac
 | `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_PAIR_CODE`              | Separate values for webhook authentication and pairing with your private chat.                            |
 | `BUDDY_STT_ACCOUNT_ID`, `BUDDY_STT_API_TOKEN`                | Workers AI credentials for transcribing real voice notes.                                                 |
 | `BUDDY_DIARY_INTENT_WORKER`, `BUDDY_DAILY_SUMMARIZER_WORKER` | Private Worker names for interpreting chat requests and generating daily reflections in the hosted pilot. |
+| `BUDDY_OPENROUTER_API_KEY`, `BUDDY_AI_ADMIN_PASSWORD`        | OpenRouter key and separate operator password for `/admin/ai`.                                            |
 | `BUDDY_BRIEFING_MORNING`, `BUDDY_BRIEFING_EVENING`           | Local briefing times in `HH:mm` format. Leave a value empty to disable that slot.                         |
+
+### Route text features through OpenRouter
+
+1. Configure `BUDDY_OPENROUTER_API_KEY` and set `BUDDY_AI_ADMIN_PASSWORD` to a random, URL-safe password (32–128 characters). Locally, use `.dev.vars`; the hosted pilot reads these values as secrets through Alchemy.
+2. Compare models with `pnpm ai:models`. Pass exact model IDs as positional arguments to compare a shortlist, and set `--input`, `--output`, and `--requests` for your workload. For example:
+
+   ```sh
+   pnpm ai:models --input 4000 --output 500 --requests 10000 --limit 10
+   ```
+
+3. Open `/admin/ai` on the Worker’s origin and sign in as `admin`. Save an OpenRouter model, optional backup and provider preference separately for message interpretation and daily summaries (including the evening recap). Use **Ripristina percorso predefinito** to return that feature to its original path. Changes are stored in D1 and apply to the next routing decision.
+
+OpenRouter receives the message text or the note texts needed by the selected feature. Buddy requests structured JSON, excludes providers that collect data for training, and requests zero-data-retention endpoints. For strict ZDR, select **ZDR only** in the OpenRouter privacy settings before routing personal data. The CLI filters for text, structured output and advertised ZDR availability. Account settings, provider availability and retention rules affect execution eligibility. [Provider selection](https://learn.openrouter.ai/courses/control-routing/provider-selection) · [OpenRouter model catalog](https://openrouter.ai/models)
+
+### Admin terminal
+
+Run `pnpm admin:tui --demo` from an interactive terminal. For the demo tour, live credentials, resource IDs, and hosted pilot checks, see the [Buddy Admin TUI guide](docs/admin-tui.md).
 
 ### Test Telegram from a phone
 

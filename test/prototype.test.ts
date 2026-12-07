@@ -216,6 +216,7 @@ describe('Chat SDK 4.45.0 su Cloudflare Workers locale', { concurrent: false, sh
       d1Databases: { DB: 'buddy-prototype' },
       d1Persist: join(storage.path, 'd1'),
       bindings: {
+        BUDDY_AI_ADMIN_PASSWORD: 'prototype-ai-admin-test-password',
         BUDDY_INTEGRATIONS_ORIGIN: 'https://buddy.test',
         BUDDY_TELEGRAM_MINI_APP: 'buddy_test_bot/connect',
         BUDDY_INTEGRATION_GRANT_KEY: Buffer.alloc(32, 7).toString('base64url'),
@@ -410,6 +411,23 @@ describe('Chat SDK 4.45.0 su Cloudflare Workers locale', { concurrent: false, sh
     } finally {
       await storage?.remove();
     }
+  });
+
+  test('serves the AI routing panel only after operator sign-in', async () => {
+    const url = 'https://buddy.test/admin/ai';
+    const unauthorized = await runtime.dispatchFetch(url);
+    assert.equal(unauthorized.status, 401);
+    assert.match(unauthorized.headers.get('www-authenticate') ?? '', /^Basic /);
+    await unauthorized.text();
+
+    const authenticated = await runtime.dispatchFetch(url, {
+      headers: { authorization: 'Basic ' + btoa('admin:prototype-ai-admin-test-password') },
+    });
+    assert.equal(authenticated.status, 200);
+    const page = await authenticated.text();
+    assert.match(page, /Interpretazione dei messaggi/);
+    assert.match(page, /Riepilogo giornaliero/);
+    assert.match(page, /value="save" disabled/);
   });
 
   async function verifyPairing(runtime: Miniflare, channel: Channel, user: string) {

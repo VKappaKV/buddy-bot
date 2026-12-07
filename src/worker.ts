@@ -12,6 +12,9 @@ import {
   type WebhookOptions,
 } from 'chat';
 import { Effect } from 'effect';
+import { aiAdminPath, serveAiAdmin } from './ai/admin.ts';
+import { openRouterService } from './ai/openrouter.ts';
+import { readAiRoute, type AiUse } from './ai/routes.ts';
 import { localDay as diaryDayAt, zoneFormatter } from './calendar.ts';
 import { capture, cloudflareDiary, listDiaryDay, type RouteDiaryText } from './diary/capture.ts';
 import { finalizeClosedDays, prepareEveningRecap } from './daily/finalization.ts';
@@ -47,6 +50,8 @@ import type { VoiceFence } from './voice/fence.ts';
 import { decodeVoiceJob, downloadTelegramVoice, type VoiceJob } from './voice/job.ts';
 
 interface Env extends IntegrationEnv {
+  BUDDY_OPENROUTER_API_KEY?: string;
+  BUDDY_AI_ADMIN_PASSWORD?: string;
   DAILY_SUMMARIZER?: Fetcher;
   DIARY_INTENT_CLASSIFIER?: Fetcher;
   PILOT_VOICE_TRANSCRIBER?: Fetcher;
@@ -161,11 +166,19 @@ async function telegramOwner(env: Env): Promise<string | null> {
     .first<string>('user_id');
 }
 
-function createTelegramSummarizer(env: Env) {
+async function telegramAiService(env: Env, use: AiUse, defaultService?: Fetcher) {
+  const key = env.BUDDY_OPENROUTER_API_KEY;
+  if (!key) return defaultService;
+  const route = await readAiRoute(env.DB, use);
+  return route ? openRouterService(key, use, route) : defaultService;
+}
+
+async function createTelegramSummarizer(env: Env) {
+  const service = await telegramAiService(env, 'daily-summary', env.DAILY_SUMMARIZER);
   return (
-    env.DAILY_SUMMARIZER &&
+    service &&
     createDailySummarizer({
-      service: env.DAILY_SUMMARIZER,
+      service,
       gate: createDailySummarizerGate(env.DB),
       now: Date.now,
     })
@@ -173,7 +186,7 @@ function createTelegramSummarizer(env: Env) {
 }
 
 async function finalizeTelegramDiary(env: Env, ownerId: string, tick: Date): Promise<void> {
-  const provider = createTelegramSummarizer(env);
+  const provider = await createTelegramSummarizer(env);
   const today = diaryDayAt(tick.getTime(), env.BUDDY_DIARY_TIME_ZONE || defaultDiaryTimeZone);
   const closed = await finalizeClosedDays({
     store: createDailyNoteStore(env.DB),
@@ -219,7 +232,7 @@ async function sendDiaryBriefings(env: Env, ownerId: string, tick: Date): Promis
         localDay,
         version,
         now: Date.now,
-        provider: createTelegramSummarizer(env),
+        provider: await createTelegramSummarizer(env),
         leaseMs: 60_000,
         sourceLimit: 500,
       });
@@ -292,11 +305,13 @@ function createDiaryTextRoute(
   send: (reply: string | CardElement) => Promise<unknown>,
   voiceFence?: VoiceFence,
 ): RouteDiaryText {
-  const classifier = env.DIARY_INTENT_CLASSIFIER;
   const store = createDiaryIntentStore(env.DB);
   return async ({ id, userId, text, sentAt, localDay }) => {
     if (sentAt === undefined || !localDay) return undefined;
     const existing = await store.read(userId, id);
+    const classifier = existing
+      ? undefined
+      : await telegramAiService(env, 'diary-intent', env.DIARY_INTENT_CLASSIFIER);
     if (!existing && !classifier) return undefined;
     const record =
       existing ??
@@ -590,6 +605,13 @@ export default {
   async fetch(request, env, ctx?: ExecutionContext) {
     const path = new URL(request.url).pathname;
     try {
+      if (path === aiAdminPath)
+        return await serveAiAdmin(
+          request,
+          env.DB,
+          env.BUDDY_AI_ADMIN_PASSWORD,
+          Boolean(env.BUDDY_OPENROUTER_API_KEY),
+        );
       if (path === '/integrazioni' || path.startsWith('/integrazioni/')) {
         return await serveIntegration(request, env, () => telegramOwner(env));
       }

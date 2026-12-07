@@ -8,6 +8,7 @@ node_modules/
 .env
 .env.*
 !.env.schema
+!/.env.admin.example
 wrangler.production.jsonc
 *.local.json
 /.legacy-diariobot/

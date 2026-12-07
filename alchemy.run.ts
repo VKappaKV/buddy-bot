@@ -81,6 +81,16 @@ export default Alchemy.Stack(
         ? { BUDDY_STT_ACCOUNT_ID: sttAccountId.value, BUDDY_STT_API_TOKEN: sttToken.value }
         : {};
     const diary: Cloudflare.WorkerBindingProps = {};
+    for (const name of faults ? [] : ['BUDDY_OPENROUTER_API_KEY', 'BUDDY_AI_ADMIN_PASSWORD']) {
+      const setting = yield* Config.option(Config.Redacted(name));
+      if (Option.isNone(setting) || !Redacted.value(setting.value).trim()) continue;
+      if (
+        name === 'BUDDY_AI_ADMIN_PASSWORD' &&
+        !/^[A-Za-z0-9_-]{32,128}$/u.test(Redacted.value(setting.value))
+      )
+        return yield* Effect.die('BUDDY_AI_ADMIN_PASSWORD must contain 32–128 URL-safe characters.');
+      diary[name] = setting.value;
+    }
     for (const name of ['BUDDY_DIARY_TIME_ZONE', 'BUDDY_BRIEFING_MORNING', 'BUDDY_BRIEFING_EVENING']) {
       const value = yield* Config.option(Config.String(name));
       if (Option.isSome(value) && value.value.trim()) diary[name] = value.value.trim();

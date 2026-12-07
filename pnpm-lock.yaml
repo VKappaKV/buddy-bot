@@ -57,6 +57,9 @@ importers:
       oxlint:
         specifier: 1.93.0
         version: 1.93.0
+      tui:
+        specifier: 0.3.0
+        version: 0.3.0
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -2224,6 +2227,11 @@ packages:
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
 
+  tui@0.3.0:
+    resolution: {integrity: sha512-FOJXyJvkjDFgKmO/daNAp5b10CKjtYCLFXDMNbtuOfRe6MaSbNRsE6Jo6mMY0XqKFmoNFFa77vf63AISVSYIcQ==}
+    engines: {node: '>=24'}
+    hasBin: true
+
   typescript@5.9.3:
     resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
     engines: {node: '>=14.17'}
@@ -4335,6 +4343,8 @@ snapshots:
 
   tslib@2.9.1:
     optional: true
+
+  tui@0.3.0: {}
 
   typescript@5.9.3: {}
 
