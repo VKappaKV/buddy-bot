@@ -1,0 +1,246 @@
+import { createTestApp } from 'tui';
+import { afterEach, expect, it, vi } from 'vitest';
+import { createAdminApi } from '../scripts/admin-tui/api.ts';
+import { createAdminView } from '../scripts/admin-tui/view.ts';
+import type { AiAdminState } from '../src/ai/routes.ts';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+it('scopes live usage to Buddy, sums endpoints by model and isolates Cloudflare failures', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-07T12:00:00Z'));
+  const hash = 'a'.repeat(64);
+  const item = {
+    date: '2026-12-06',
+    model: 'vendor/one',
+    requests: 2,
+    prompt_tokens: 80,
+    completion_tokens: 30,
+    usage: 0.125,
+    byok_usage_inference: 0.25,
+  };
+  const fetch = vi.fn(async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(input);
+    if (url.hostname === 'openrouter.ai') {
+      if (url.pathname === `/api/v1/keys/${hash}`)
+        return Response.json({ data: { usage_daily: 0.75, byok_usage_daily: 0.5 } });
+      expect(url.pathname).toBe('/api/v1/activity');
+      expect(url.searchParams.get('api_key_hash')).toBe(hash);
+      return Response.json({
+        data: [item, item, { ...item, date: '2026-12-07' }, { ...item, date: '2026-11-29' }],
+      });
+    }
+    if (url.pathname.endsWith('/metrics'))
+      return Response.json({
+        success: true,
+        result: { backlog_count: 7, backlog_bytes: 4096 },
+      });
+    const { query, variables } = JSON.parse(String(init?.body));
+    if (query.includes('d1Analytics')) {
+      expect(variables.day).toBe('2026-12-07');
+      return Response.json({ errors: [{ message: 'private error' }] });
+    }
+    return Response.json({
+      data: {
+        viewer: { accounts: [{ workersInvocationsAdaptive: [{ sum: { requests: 12, errors: 2 } }] }] },
+      },
+    });
+  });
+  vi.stubGlobal('fetch', fetch);
+  const api = createAdminApi({
+    BUDDY_OPENROUTER_MANAGEMENT_KEY: 'test-management',
+    BUDDY_OPENROUTER_KEY_HASH: hash,
+    BUDDY_CF_ACCOUNT_ID: 'd'.repeat(32),
+    BUDDY_CF_ANALYTICS_TOKEN: 'test-cloudflare',
+    BUDDY_CF_WORKER: 'buddy-pilot',
+    BUDDY_CF_D1_ID: 'deadbeef-0000-0000-0000-000000000001',
+    BUDDY_CF_QUEUE_ID: 'c'.repeat(32),
+  });
+  await expect(api.models(7)).resolves.toEqual({
+    value: {
+      models: [{ model: 'vendor/one', requests: 4, prompt: 160, completion: 60, credits: 0.25, byok: 0.5 }],
+      daily: [
+        ...[30, 1, 2, 3, 4, 5].map((day) => ({
+          date: day === 30 ? '2026-11-30' : `2026-12-0${day}`,
+          requests: 0,
+          credits: 0,
+        })),
+        { date: '2026-12-06', requests: 4, credits: 0.25 },
+      ],
+    },
+  });
+  await expect(api.infra()).resolves.toEqual([
+    [
+      'Worker',
+      {
+        value: {
+          title: 'buddy-pilot',
+          metrics: [
+            ['Richieste', 12],
+            ['Errori', 2],
+          ],
+        },
+      },
+    ],
+    ['D1', { error: 'Dati non disponibili' }],
+    [
+      'Coda vocali',
+      {
+        value: {
+          title: 'Backlog attuale',
+          metrics: [
+            ['Messaggi', 7],
+            ['Byte', 4096],
+          ],
+        },
+      },
+    ],
+    ['Coda errori', { error: 'Configurazione mancante' }],
+  ]);
+  await expect(api.today()).resolves.toEqual({ value: { credits: 0.75, byok: 0.5 } });
+  expect(fetch).toHaveBeenCalledTimes(5);
+});
+
+it('refreshes the active screen without overlapping, and pauses routing reads while editing', async () => {
+  vi.useFakeTimers();
+  const api = createAdminApi({});
+  const infra = (count: number): Awaited<ReturnType<typeof api.infra>> => [
+    ['Worker', { value: { title: 'Test', metrics: [['Richieste', count]] } }],
+  ];
+  const deferredRead = () => {
+    let resolve!: (value: ReturnType<typeof infra>) => void;
+    const promise = new Promise<ReturnType<typeof infra>>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  };
+  const next = deferredRead();
+  const pending = deferredRead();
+  api.infra = vi
+    .fn<typeof api.infra>()
+    .mockResolvedValueOnce(infra(12))
+    .mockReturnValueOnce(next.promise)
+    .mockReturnValueOnce(pending.promise);
+  api.control = vi.fn<typeof api.control>().mockResolvedValue({
+    hasApiKey: true,
+    routes: { 'daily-summary': null, 'diary-intent': null },
+  });
+  const view = createAdminView(api, () => undefined, false);
+  const app = createTestApp({ ...view.options, columns: 96, rows: 24 });
+  const screen = () => {
+    app.settle();
+    return app.screen().join('\n');
+  };
+  try {
+    view.start(app.frame);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen()).toContain('Richieste 12');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.infra).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(api.infra).toHaveBeenCalledTimes(2);
+    expect(screen()).toContain('Richieste 12');
+    next.resolve(infra(21));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen()).toContain('Richieste 21');
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    const signal = vi.mocked(api.infra).mock.calls[2][0];
+    app.press('3');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signal?.aborted).toBe(true);
+    expect(screen()).toContain('Rotta configurata');
+    pending.resolve(infra(51));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen()).not.toContain('Richieste 51');
+
+    app.press('enter');
+    app.type('vendor/draft-model');
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(api.control).toHaveBeenCalledTimes(1);
+    expect(screen()).toContain('vendor/draft-model');
+    app.press('escape');
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(api.control).toHaveBeenCalledTimes(2);
+    view.stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(api.control).toHaveBeenCalledTimes(2);
+  } finally {
+    view.stop();
+  }
+});
+
+it('renders the dashboards and saves or restores a route only after operator confirmation', async () => {
+  const state: AiAdminState = { hasApiKey: true, routes: { 'daily-summary': null, 'diary-intent': null } };
+  const api = createAdminApi({});
+  api.target = 'local-test';
+  api.infra = async () => [['Worker', { value: { title: 'local-test', metrics: [['Richieste', 12]] } }]];
+  api.models = async () => ({
+    value: {
+      models: [{ model: 'vendor/main', requests: 4, prompt: 20, completion: 10, credits: 0.25, byok: 0 }],
+      daily: [{ date: '2026-12-06', requests: 4, credits: 0.25 }],
+    },
+  });
+  api.control = async () => structuredClone(state);
+  api.write = vi.fn<typeof api.write>(async (use, route) => {
+    state.routes[use] = route;
+  });
+  api.catalog = async () => [
+    { id: 'vendor/main', context: 16384, input: 0.000001, output: 0.000002, request: 0 },
+  ];
+  const view = createAdminView(api, () => undefined, false);
+  const app = createTestApp({ ...view.options, columns: 96, rows: 24 });
+  const screen = () => {
+    app.settle();
+    return app.screen().join('\n');
+  };
+  await view.load(app.frame);
+  expect(screen()).toContain('Richieste 12');
+  app.press('2');
+  await vi.waitFor(() => expect(screen()).toContain('Richieste / giorno'));
+  expect(screen()).toContain('2026-12-06 UTC');
+  expect(screen()).toContain('100%');
+  app.press('v');
+  expect(screen()).toContain('Token in');
+  expect(screen()).toContain('vendor/main');
+  app.resize(54, 22);
+  app.press('v');
+  expect(screen()).toContain('Crediti / giorno');
+  expect(screen()).toContain('100%');
+  app.resize(96, 24);
+  app.press('4');
+  await vi.waitFor(() => expect(screen()).toContain('Output / 1M'));
+  app.resize(54, 22);
+  expect(screen()).toContain('Prezzi per milione di token');
+  expect(screen()).toContain('vendor/main');
+  expect(screen()).toContain('4 Catalogo');
+  app.press('/');
+  app.type('absent');
+  expect(screen()).toContain('Nessun modello corrispondente.');
+  app.press('escape');
+  app.press('3');
+  await vi.waitFor(() => expect(screen()).toContain('Percorso predefinito'));
+  app.press('down');
+  app.press('enter');
+  expect(screen()).toContain('Modello principale');
+  app.type('vendor/main');
+  app.press('f5');
+  app.press('f6');
+  expect(screen()).toContain('Conferma per Riepilogo giornaliero');
+  expect(api.write).not.toHaveBeenCalled();
+  app.press('enter');
+  await vi.waitFor(() => expect(screen()).toContain('Configurazione aggiornata.'));
+  expect(api.write).toHaveBeenCalledWith('daily-summary', {
+    model: 'vendor/main',
+    fallback_model: null,
+    strategy: 'price',
+  });
+  app.press('f7');
+  expect(screen()).toContain('Ripristina il percorso predefinito.');
+  app.press('enter');
+  await vi.waitFor(() => expect(api.write).toHaveBeenCalledWith('daily-summary', null));
+  expect(state.routes['diary-intent']).toBeNull();
+});

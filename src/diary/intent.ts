@@ -50,10 +50,10 @@ const maxTextLength = 16_000;
 const clarifyWindow = 24 * 60 * 60 * 1000;
 const isChoice = (value: unknown): value is DiaryChoice => value === 'save' || value === 'today';
 
-/** Use only the private classifier binding. Any failure or malformed/oversized response is a clarification. */
+/** Any classifier failure or malformed/oversized response is a clarification. */
 export async function classifyDiaryIntent(
   text: string,
-  classifier?: Fetcher,
+  classifier?: Pick<Fetcher, 'fetch'>,
   timeoutMs = 1_500,
 ): Promise<DiaryIntent> {
   if (!text.trim() || text.length > maxTextLength || !classifier) return 'clarify';

@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "admin:tui": "node scripts/admin-tui/main.ts",
+    "ai:models": "node scripts/ai-models.mjs",
     "check": "pnpm env:check && pnpm typecheck && pnpm lint && pnpm format:check",
     "env:check": "varlock load --path .env.schema",
     "typecheck": "tsc --noEmit && tsc --project tsconfig.test.json && pnpm --filter @buddy-bot/site check",
@@ -36,6 +38,7 @@
     "miniflare": "4.20260730.0",
     "oxfmt": "0.78.0",
     "oxlint": "1.93.0",
+    "tui": "0.3.0",
     "typescript": "5.9.3",
     "varlock": "1.25.0",
     "vitest": "5.1.0"
