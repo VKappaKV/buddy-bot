@@ -3,7 +3,8 @@
   import JournalDemo from '../lib/JournalDemo.svelte';
   import brandIcon from '../lib/assets/buddy-brand.png';
 
-  const pageTitle = 'Buddy Bot · Il tuo diario in chat';
+  const pageTitle = 'Buddy Bot · Il tuo diario su Telegram';
+  const description = 'Racconta la giornata a Buddy su Telegram, per iscritto o a voce. Chiedigli di rileggere gli appunti o di mostrarti cosa resta da fare.';
 </script>
 
 <svelte:head>
@@ -11,16 +12,10 @@
   <link rel="apple-touch-icon" href={brandIcon} />
   <meta name="theme-color" content="#faf6f2" />
   <title>{pageTitle}</title>
-  <meta
-    name="description"
-    content="Prova Buddy Bot: manda appunti o vocali in chat e rileggili nella tua nota del giorno."
-  />
+  <meta name="description" content={description} />
   <meta property="og:title" content={pageTitle} />
   <meta property="og:site_name" content="Buddy Bot" />
-  <meta
-    property="og:description"
-    content="Appunti e vocali dalla chat alla tua nota del giorno."
-  />
+  <meta property="og:description" content={description} />
   <meta property="og:type" content="website" />
 </svelte:head>
 
