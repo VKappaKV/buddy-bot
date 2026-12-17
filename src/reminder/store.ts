@@ -13,25 +13,45 @@ const deferredReminder = Schema.Struct({
   dueAt: Schema.String.check(Schema.makeFilter((value) => Number.isFinite(Date.parse(value)))),
   generation,
 });
-const reminderSettings = Schema.Struct({
+export const reminderSettingsInput = Schema.Struct({
   policy: reminderPolicy,
   paused: Schema.Boolean,
   todayOverride: Schema.optional(Schema.Struct({ localDate: reminderLocalDate, slots: reminderSlots })),
   deferred: Schema.optional(deferredReminder),
   deferreds: Schema.optional(Schema.Array(deferredReminder)),
 });
-export type ReminderSettings = typeof reminderSettings.Type;
-const isSettings = Schema.is(reminderSettings);
+/** Compatibility input accepted at persistence boundaries; consumers receive only the canonical model. */
+export type ReminderSettingsInput = typeof reminderSettingsInput.Type;
+export type ReminderSettings = Omit<ReminderSettingsInput, 'deferred' | 'deferreds'> & {
+  deferreds: readonly (typeof deferredReminder.Type)[];
+};
+const decodeSettingsInput = Schema.decodeUnknownOption(reminderSettingsInput);
 const isOccurrence = Schema.is(reminderOccurrence);
-const decodeStoredSettings = Schema.decodeUnknownOption(Schema.fromJsonString(reminderSettings));
+const decodeStoredSettings = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const decodeStoredOccurrence = Schema.decodeUnknownOption(Schema.fromJsonString(reminderOccurrence));
 
-function isOwned(settings: ReminderSettings, ownerId: string): boolean {
-  return (
-    settings.policy.owner === ownerId &&
-    (!settings.deferred || settings.deferred.occurrence.owner === ownerId) &&
-    (settings.deferreds ?? []).every((item) => item.occurrence.owner === ownerId)
-  );
+/** Validate untrusted settings once and merge the legacy snooze into the canonical collection. */
+export function normalizeReminderSettings(value: unknown, ownerId: string): ReminderSettings | null {
+  const parsed = decodeSettingsInput(value);
+  if (Option.isNone(parsed)) return null;
+  const { deferred, deferreds = [], ...settings } = parsed.value;
+  if (
+    settings.policy.owner !== ownerId ||
+    (deferred && deferred.occurrence.owner !== ownerId) ||
+    deferreds.some((item) => item.occurrence.owner !== ownerId)
+  )
+    return null;
+  const legacyAlreadyPresent =
+    deferred &&
+    deferreds.some(
+      (item) => item.occurrence.id === deferred.occurrence.id && item.generation === deferred.generation,
+    );
+  return { ...settings, deferreds: deferred && !legacyAlreadyPresent ? [...deferreds, deferred] : deferreds };
+}
+
+export function decodeReminderSettings(json: string, ownerId: string): ReminderSettings | null {
+  const parsed = decodeStoredSettings(json);
+  return Option.isNone(parsed) ? null : normalizeReminderSettings(parsed.value, ownerId);
 }
 
 export type StoredReminderSettings = { settings: ReminderSettings; version: number };
@@ -41,7 +61,7 @@ export type ReminderStore = {
   write(
     ownerId: string,
     expectedVersion: number | null,
-    settings: ReminderSettings,
+    settings: ReminderSettingsInput,
     commandId: string,
   ): Promise<'written' | 'replay' | 'conflict'>;
   claim(
@@ -68,21 +88,8 @@ type SettingsRow = { settings_json: string; version: number };
 type ClaimRow = { occurrence_id: string; occurrence_json: string; generation: number };
 
 function decodeSettings(row: SettingsRow, ownerId: string): StoredReminderSettings | null {
-  const parsed = decodeStoredSettings(row.settings_json);
-  if (Option.isNone(parsed) || !isOwned(parsed.value, ownerId)) return null;
-  const { deferred, deferreds = [], ...settings } = parsed.value;
-  const legacyAlreadyPresent =
-    deferred &&
-    deferreds.some(
-      (item) => item.occurrence.id === deferred.occurrence.id && item.generation === deferred.generation,
-    );
-  return {
-    settings: {
-      ...settings,
-      deferreds: deferred && !legacyAlreadyPresent ? [...deferreds, deferred] : deferreds,
-    },
-    version: row.version,
-  };
+  const settings = decodeReminderSettings(row.settings_json, ownerId);
+  return settings ? { settings, version: row.version } : null;
 }
 
 /** Durable, owner-scoped reminder settings and at-most-once dispatch claims. */
@@ -97,11 +104,11 @@ export function createReminderStore(db: D1Database): ReminderStore {
     },
 
     async write(ownerId, expectedVersion, settings, commandId) {
+      const normalized = normalizeReminderSettings(settings, ownerId);
       if (
         !ownerId ||
         !commandId ||
-        !isSettings(settings) ||
-        !isOwned(settings, ownerId) ||
+        !normalized ||
         (expectedVersion !== null && (!Number.isInteger(expectedVersion) || expectedVersion < 1))
       ) {
         return 'conflict';
@@ -113,7 +120,7 @@ export function createReminderStore(db: D1Database): ReminderStore {
       if (prior) return 'replay';
 
       const nextVersion = (expectedVersion ?? 0) + 1;
-      const encoded = JSON.stringify(settings);
+      const encoded = JSON.stringify(normalized);
       const mutation = db
         .prepare(
           'INSERT INTO reminder_mutations (owner_id, command_id, result_version) SELECT ?, ?, ? WHERE ' +

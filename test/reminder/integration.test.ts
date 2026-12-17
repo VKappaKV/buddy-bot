@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyD1Migrations, createD1TestDatabase } from '../d1-fixture.ts';
 import { handleReminderCommand } from '../../src/reminder/command.ts';
 import { dispatchReminders } from '../../src/reminder/dispatch.ts';
-import { createReminderStore, type ReminderSettings, type ReminderStore } from '../../src/reminder/store.ts';
+import {
+  createReminderStore,
+  type ReminderSettingsInput,
+  type ReminderStore,
+} from '../../src/reminder/store.ts';
 import type { ReminderOccurrence } from '../../src/reminder/policy.ts';
 import worker from '../../src/worker.ts';
 
@@ -34,7 +38,7 @@ describe('reminder store and dispatcher with Miniflare D1', () => {
     await mf.dispose();
   });
 
-  async function configure(settings: ReminderSettings = { policy, paused: false }): Promise<void> {
+  async function configure(settings: ReminderSettingsInput = { policy, paused: false }): Promise<void> {
     expect(await store.write(owner, null, settings, 'initial-config')).toBe('written');
   }
 

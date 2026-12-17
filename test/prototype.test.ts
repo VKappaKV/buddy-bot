@@ -1282,6 +1282,7 @@ describe('Chat SDK 4.45.0 su Cloudflare Workers locale', { concurrent: false, sh
         slots: ['09:00', '18:00'],
       },
       paused: false,
+      deferreds: [],
     });
     await expectDelivery(runtime, 'telegram', command(3004, 'promemoria', 'pausa'));
     stored = await readSettings();
