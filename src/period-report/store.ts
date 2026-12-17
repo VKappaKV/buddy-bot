@@ -126,13 +126,14 @@ const decodeReportEvidence = Schema.decodeUnknownOption(
 );
 
 /** Older reports may contain facts accepted before source validation was shared. */
-function hasGroundedReportFacts(
+async function hasGroundedReportFacts(
   body: unknown,
   references: unknown,
   key: string,
   rows: DayRow[],
   revisions: ReturnType<typeof decodeRows>,
-): boolean {
+  context: { db: Pick<D1Database, 'prepare'>; ownerId: string; range: PeriodRange },
+): Promise<boolean> {
   if (!body || typeof body !== 'object' || !('facts' in body)) return true;
   if (!key.startsWith('facts-v1:')) return false;
   const parsed = decodeReportEvidence({
@@ -145,6 +146,23 @@ function hasGroundedReportFacts(
   const versions = new Map(evidence.versions);
   if (versions.size !== evidence.versions.length) return false;
   const rowsByDay = new Map(rows.map((row) => [row.local_day, row]));
+  const { db, ownerId, range } = context;
+  const factDays = new Set(evidence.facts.map(({ day }) => day));
+  const historicalVersions = [...versions].filter(
+    ([day, version]) => factDays.has(day) && (rowsByDay.get(day)?.final_version ?? 0) > version,
+  );
+  let historical: ReturnType<typeof decodeRows> = new Map();
+  if (historicalVersions.length) {
+    // These revisions are immutable. Read only the exact older versions needed
+    // by this report; current cache hits need no further database request.
+    const result = await db
+      .prepare(
+        "SELECT r.local_day,r.input_version,r.input_version AS final_version,r.finalized_at,r.source_snapshot_json,r.considerations_json,r.facts_json FROM json_each(?) e JOIN daily_note_revisions r ON r.owner_id=? AND r.local_day=json_extract(e.value,'$[0]') AND r.input_version=json_extract(e.value,'$[1]') WHERE r.local_day>=? AND r.local_day<? LIMIT 31",
+      )
+      .bind(JSON.stringify(historicalVersions), ownerId, range.startDay, range.endDayExclusive)
+      .all<DayRow>();
+    historical = decodeRows(ownerId, result.results ?? []);
+  }
   return evidence.facts.every((fact) =>
     evidence.references.some((entry) => {
       if (
@@ -155,12 +173,13 @@ function hasGroundedReportFacts(
         return false;
       const corresponding = rowsByDay.get(fact.day);
       if (!corresponding || corresponding.final_version < entry.version) return false;
-      // A newer revision does not disprove a legitimate historical report. When
-      // versions coincide, its current stored payload must still prove the fact.
-      if (corresponding.final_version > entry.version) return true;
-      const revision = revisions.get(corresponding.local_day);
+      const revision =
+        corresponding.final_version > entry.version
+          ? historical.get(corresponding.local_day)
+          : revisions.get(corresponding.local_day);
       return (
         revision != null &&
+        revision.version === entry.version &&
         revision.facts.some(
           (sourceFact) =>
             sourceFact.sourceNoteId === fact.sourceNoteId &&
@@ -292,7 +311,14 @@ export function createPeriodReportStore(db: Pick<D1Database, 'prepare' | 'batch'
       } catch {
         return null;
       }
-      if (!hasGroundedReportFacts(body, references, row.source_key, rows, revisions)) return null;
+      if (
+        !(await hasGroundedReportFacts(body, references, row.source_key, rows, revisions, {
+          db,
+          ownerId,
+          range,
+        }))
+      )
+        return null;
       return {
         ownerId,
         cadence: range.cadence,

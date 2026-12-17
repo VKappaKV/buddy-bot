@@ -411,6 +411,101 @@ describe('period report store with D1', () => {
     },
   );
 
+  it.each(
+    (['week', 'month'] as const).flatMap((cadence) =>
+      (
+        [
+          'missing-id',
+          'missing-revision',
+          'malformed-snapshot',
+          'different-snapshot',
+          'different-fact',
+        ] as const
+      ).map((scenario) => ({ cadence, scenario })),
+    ),
+  )('rejects $cadence historical evidence with $scenario', async ({ cadence, scenario }) => {
+    const input = { store, ownerId, cadence, today: '2026-12-01', args: '2026-11-25' };
+    expect(await handlePeriodReport(input)).toContain('(appunto m1)');
+    await db
+      .prepare('UPDATE daily_note_days SET input_version=3,final_version=2 WHERE owner_id=?')
+      .bind(ownerId)
+      .run();
+    await db
+      .prepare(
+        'INSERT INTO daily_note_revisions (owner_id,local_day,input_version,finalized_at,source_snapshot_json,considerations_json) VALUES (?,?,2,11,?,?)',
+      )
+      .bind(
+        ownerId,
+        '2026-11-25',
+        '[{"messageId":"real","sentAt":10,"text":"Actual note"}]',
+        '{"text":"Newer revision"}',
+      )
+      .run();
+    if (scenario === 'missing-id') {
+      await db
+        .prepare('UPDATE period_report_revisions SET body_json=?,references_json=? WHERE owner_id=?')
+        .bind(
+          JSON.stringify({
+            text: 'Ghost (appunto missing)',
+            facts: [{ day: '2026-11-25', type: 'progress', description: 'Ghost', sourceNoteId: 'missing' }],
+          }),
+          '[{"day":"2026-11-25","version":1,"sources":["missing"]}]',
+          ownerId,
+        )
+        .run();
+    } else if (scenario === 'missing-revision') {
+      await db
+        .prepare('DELETE FROM daily_note_revisions WHERE owner_id=? AND input_version=1')
+        .bind(ownerId)
+        .run();
+    } else if (scenario === 'different-fact') {
+      await db
+        .prepare('UPDATE daily_note_revisions SET facts_json=? WHERE owner_id=? AND input_version=1')
+        .bind(
+          '[{"type":"progress","area":"work","description":"Different fact","sourceNoteId":"m1"}]',
+          ownerId,
+        )
+        .run();
+    } else {
+      await db
+        .prepare(
+          'UPDATE daily_note_revisions SET source_snapshot_json=? WHERE owner_id=? AND input_version=1',
+        )
+        .bind(
+          scenario === 'malformed-snapshot' ? '{' : '[{"messageId":"real","sentAt":10,"text":"Actual note"}]',
+          ownerId,
+        )
+        .run();
+    }
+    const reportRange =
+      cadence === 'week' ? range : { cadence, startDay: '2026-11-01', endDayExclusive: '2026-12-01' };
+    expect(await store.readLatest(ownerId, reportRange)).toBeNull();
+    const text = await handlePeriodReport(input);
+    expect(text).toContain('in attesa');
+    expect(text).not.toContain('appunto m1');
+    expect(text).not.toContain('appunto missing');
+    expect(text).not.toContain('Ghost');
+  });
+
+  it.each(['source_key', 'references_json'] as const)(
+    'fails closed on malformed historical report %s',
+    async (column) => {
+      await handlePeriodReport({ store, ownerId, cadence: 'week', today: '2026-12-01', args: '2026-11-25' });
+      await db
+        .prepare('UPDATE daily_note_days SET input_version=3,final_version=2 WHERE owner_id=?')
+        .bind(ownerId)
+        .run();
+      await db
+        .prepare(`UPDATE period_report_revisions SET ${column}=? WHERE owner_id=?`)
+        .bind(column === 'source_key' ? 'facts-v1:[' : '[', ownerId)
+        .run();
+      const prepare = vi.fn(db.prepare.bind(db));
+      const readingStore = createPeriodReportStore({ prepare, batch: db.batch.bind(db) });
+      expect(await readingStore.readLatest(ownerId, range)).toBeNull();
+      expect(prepare).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it('never displays an older report containing an ungrounded fact, even when stale', async () => {
     const sources = await store.readSources(ownerId, range);
     await store.write({
