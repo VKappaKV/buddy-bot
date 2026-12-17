@@ -1,9 +1,10 @@
+import { normalizeArea } from '../area.ts';
+import { decodeRevision } from '../daily/note/revision.ts';
 import { dayMs, isCalendarDay, isoDay, utcDate } from '../calendar.ts';
-import { parseDailyNoteFacts, type DailyNoteFact } from './facts.ts';
+import { type DailyNoteFact } from './facts.ts';
 import { createTaskStore, type Task } from '../task/store.ts';
 
 const maxDays = 84;
-const norm = (value: string) => value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
 
 type StatusDay = { localDay: string; facts: DailyNoteFact[] };
 type StatusTask = Pick<Task, 'id' | 'title' | 'dueDate'> & { area: string };
@@ -20,28 +21,14 @@ async function readCurrentDays(
 ): Promise<StatusDay[]> {
   const rows = await db
     .prepare(
-      "SELECT d.local_day, r.source_snapshot_json, r.facts_json FROM daily_note_days d JOIN daily_note_revisions r ON r.owner_id=d.owner_id AND r.local_day=d.local_day AND r.input_version=d.final_version WHERE d.owner_id=? AND d.local_day>=? AND d.local_day<? AND d.input_version=d.final_version AND d.final_version>0 AND r.finalized_at IS NOT NULL AND r.considerations_json IS NOT NULL AND r.source_snapshot_json IS NOT NULL AND r.facts_json <> '[]' ORDER BY d.local_day DESC LIMIT 84",
+      "SELECT d.local_day, r.input_version, d.input_version AS current_version, d.final_version, r.finalized_at, r.considerations_json, r.source_snapshot_json, r.facts_json FROM daily_note_days d JOIN daily_note_revisions r ON r.owner_id=d.owner_id AND r.local_day=d.local_day AND r.input_version=d.final_version WHERE d.owner_id=? AND d.local_day>=? AND d.local_day<? AND d.input_version=d.final_version AND d.final_version>0 AND r.finalized_at IS NOT NULL AND r.considerations_json IS NOT NULL AND r.source_snapshot_json IS NOT NULL AND r.facts_json <> '[]' ORDER BY d.local_day DESC LIMIT 84",
     )
     .bind(ownerId, startDay, endDayExclusive)
-    .all<{ local_day: string; source_snapshot_json: string; facts_json: string | null }>();
+    .all<{ local_day: string }>();
   const output: StatusDay[] = [];
   for (const row of rows.results ?? []) {
-    try {
-      const source = JSON.parse(row.source_snapshot_json) as unknown;
-      const sourceIds = new Set(
-        Array.isArray(source)
-          ? source.flatMap((item) =>
-              item && typeof item === 'object' && 'messageId' in item && typeof item.messageId === 'string'
-                ? [item.messageId]
-                : [],
-            )
-          : [],
-      );
-      const facts = parseDailyNoteFacts(JSON.parse(row.facts_json ?? '[]'), sourceIds);
-      output.push({ localDay: row.local_day, facts });
-    } catch {
-      /* malformed revision is not evidence */
-    }
+    const revision = decodeRevision(row, ownerId, row.local_day);
+    if (revision) output.push({ localDay: row.local_day, facts: [...revision.facts] });
   }
   return output;
 }
@@ -74,7 +61,7 @@ export async function showStatus(input: {
     deps.readCurrentDays(ownerId, startDay, endDay),
     deps.listOpenTasks(ownerId, area, 20),
   ]);
-  const areaKey = norm(area);
+  const areaKey = normalizeArea(area);
   const recentFrom = isoDay(new Date(end - 28 * dayMs));
   const earlierFrom = isoDay(new Date(end - 56 * dayMs));
   const progressDays = new Set<string>();
@@ -83,7 +70,7 @@ export async function showStatus(input: {
   let earlierCount = 0;
   for (const { localDay: day, facts } of days) {
     for (const fact of facts) {
-      if (!fact.area || norm(fact.area) !== areaKey) continue;
+      if (!fact.area || normalizeArea(fact.area) !== areaKey) continue;
       if ((fact.type === 'progress' || fact.type === 'activity') && (!evidence || day > evidence.day))
         evidence = { ...fact, day };
       if (fact.type !== 'progress' || day < earlierFrom) continue;

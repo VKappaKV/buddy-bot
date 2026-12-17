@@ -1,35 +1,17 @@
-import { Option, Schema } from 'effect';
+import { Schema } from 'effect';
+import {
+  dailyRevisionPayload,
+  decodeRevision,
+  revisionTimestamp,
+  type FinalizedDailyNote,
+  type DailyNoteSource,
+  type RevisionPayload,
+} from './revision.ts';
 import { isCalendarDay } from '../../calendar.ts';
-import { DailyNoteFactSchema, type DailyNoteFact } from '../../diary/facts.ts';
+import { type DailyNoteFact } from '../../diary/facts.ts';
 
 export type DailyNoteDay = { ownerId: string; localDay: string; inputVersion: number; finalVersion: number };
-const timestamp = Schema.Int.check(Schema.isBetween({ minimum: -8.64e15, maximum: 8.64e15 }));
-const source = Schema.Struct({
-  messageId: Schema.NonEmptyString,
-  sentAt: timestamp,
-  text: Schema.String,
-});
-export type DailyNoteSource = typeof source.Type;
-
-const storedConsiderations = Schema.Union([
-  Schema.Struct({ text: Schema.String, summary: Schema.optionalKey(Schema.String) }),
-  Schema.Struct({ summary: Schema.String, text: Schema.optionalKey(Schema.Never) }),
-]);
-const revisionPayload = Schema.Struct({
-  sourceSnapshot: Schema.Array(source).check(Schema.isMaxLength(500)),
-  considerations: storedConsiderations,
-  facts: Schema.Array(DailyNoteFactSchema).check(Schema.isMaxLength(100)),
-});
-
-type RevisionPayload = typeof revisionPayload.Type;
-
-export type FinalizedDailyNote = RevisionPayload & {
-  ownerId: string;
-  localDay: string;
-  version: number;
-  finalizedAt: number;
-  stale: boolean;
-};
+export type { DailyNoteSource, FinalizedDailyNote } from './revision.ts';
 
 type DailyRevisionInput = Omit<RevisionPayload, 'facts'> & {
   ownerId: string;
@@ -89,40 +71,6 @@ export type DailyNoteStore = {
 const boundedLimit = (limit: number, max: number) =>
   Number.isInteger(limit) && limit > 0 ? Math.min(limit, max) : 0;
 
-const decodeRevisionRow = Schema.decodeUnknownOption(
-  Schema.Struct({
-    input_version: Schema.Int.check(Schema.isGreaterThan(0)),
-    finalized_at: timestamp,
-    source_snapshot_json: Schema.fromJsonString(revisionPayload.fields.sourceSnapshot),
-    considerations_json: Schema.fromJsonString(revisionPayload.fields.considerations),
-    facts_json: Schema.fromJsonString(revisionPayload.fields.facts),
-    current_version: Schema.Int.check(Schema.isGreaterThan(0)),
-    final_version: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  }).check(
-    Schema.makeFilter(
-      (row) => row.final_version <= row.current_version && row.input_version <= row.current_version,
-    ),
-  ),
-);
-const isRevisionPayload = Schema.is(revisionPayload);
-const isTimestamp = Schema.is(timestamp);
-
-function decodeRevision(row: unknown, ownerId: string, localDay: string): FinalizedDailyNote | null {
-  const parsed = decodeRevisionRow(row);
-  if (Option.isNone(parsed)) return null;
-  const data = parsed.value;
-  return {
-    ownerId,
-    localDay,
-    version: data.input_version,
-    finalizedAt: data.finalized_at,
-    sourceSnapshot: data.source_snapshot_json,
-    considerations: data.considerations_json,
-    facts: data.facts_json,
-    stale: data.current_version > data.final_version,
-  };
-}
-
 export class InvalidDailyNoteRevision extends Error {}
 
 const selectRevision =
@@ -143,8 +91,8 @@ function revisionInsert(db: Pick<D1Database, 'prepare'>, input: DailyRevisionInp
   const lease: DayLease = [ownerId, localDay, version, token, now];
   if (
     !validLease(lease) ||
-    !isTimestamp(finalizedAt) ||
-    !isRevisionPayload({ sourceSnapshot, considerations, facts })
+    !Schema.is(revisionTimestamp)(finalizedAt) ||
+    !Schema.is(dailyRevisionPayload)({ sourceSnapshot, considerations, facts })
   )
     return null;
   const snapshotJson = JSON.stringify(sourceSnapshot);

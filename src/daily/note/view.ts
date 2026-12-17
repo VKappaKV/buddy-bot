@@ -1,3 +1,4 @@
+import { dailyConsiderationText } from './revision.ts';
 import { dayMs, isCalendarDay, isoDay, utcDate, zoneFormatter } from '../../calendar.ts';
 import { createDailyNoteStore } from './store.ts';
 
@@ -23,7 +24,7 @@ export async function showDailyNote(
   const entries = note.sourceSnapshot
     .slice(start, start + entriesPerPage)
     .map(({ messageId, sentAt, text }) => `${clock.format(sentAt)} — ${text}\nFonte appunto ${messageId}`);
-  const summary = note.considerations.text ?? note.considerations.summary;
+  const summary = dailyConsiderationText(note.considerations);
 
   return [
     `Nota del ${day} · revisione ${note.version}`,

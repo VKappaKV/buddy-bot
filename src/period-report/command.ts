@@ -1,3 +1,4 @@
+import { dailyConsiderationText as textOf } from '../daily/note/revision.ts';
 import { dayMs, isCalendarDay, isoDay, utcDate as dayDate } from '../calendar.ts';
 import type { DailyNoteFact } from '../diary/facts.ts';
 import type {
@@ -35,11 +36,6 @@ function defaultRange(cadence: PeriodCadence, today: string): PeriodRange {
   const { startDay } = periodRangeForDay(cadence, today);
   const lastDay = new Date(dayDate(startDay).getTime() - dayMs);
   return periodRangeForDay(cadence, isoDay(lastDay));
-}
-
-function textOf(body: unknown): string | null {
-  if (!body || typeof body !== 'object' || !('text' in body)) return null;
-  return typeof body.text === 'string' ? body.text : null;
 }
 
 /** Reusable, deterministic aggregation for STATUS T26 and period report rendering. */

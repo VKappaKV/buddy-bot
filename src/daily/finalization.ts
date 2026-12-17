@@ -1,3 +1,4 @@
+import { dailyConsiderationText } from './note/revision.ts';
 import { Option, Schema } from 'effect';
 import { type DailyNoteSource, type DailyNoteStore, type FinalizedDailyNote } from './note/store.ts';
 import { parseDailyNoteFacts, type DailyNoteFact } from '../diary/facts.ts';
@@ -175,7 +176,7 @@ async function reviseDay(day: DayRevision, work: FinalizeWork | DraftWork): Prom
       const existing = await store.readRevision(ownerId, localDay, version);
       if (existing)
         return {
-          text: existing.considerations.text ?? existing.considerations.summary,
+          text: dailyConsiderationText(existing.considerations),
           facts: existing.facts,
         };
     }
@@ -184,7 +185,7 @@ async function reviseDay(day: DayRevision, work: FinalizeWork | DraftWork): Prom
     let parsed: ReturnType<typeof parseConsiderations> = null;
     if (prepared) {
       parsed = parseConsiderations(
-        { text: prepared.considerations.text ?? prepared.considerations.summary, facts: prepared.facts },
+        { text: dailyConsiderationText(prepared.considerations), facts: prepared.facts },
         sources,
       );
     } else if (mode === 'draft' && !sources.length) {
