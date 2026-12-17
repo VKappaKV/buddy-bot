@@ -1,6 +1,6 @@
+import { Option, Schema } from 'effect';
 import { diaryIntents } from '../diary/intent.ts';
 import { dailyFactTypes } from '../diary/facts.ts';
-import type { DailyNoteSource } from '../daily/note/store.ts';
 import { cancelBody, readProviderBody } from '../provider-body.ts';
 import { openRouterApi } from './catalog.ts';
 import type { AiRoute, AiUse } from './routes.ts';
@@ -34,6 +34,59 @@ const recapSchema = {
   additionalProperties: false,
 };
 
+const decodeIntentInput = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ text: Schema.String })),
+);
+const decodeSummaryInput = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      sources: Schema.Array(Schema.Struct({ messageId: Schema.NonEmptyString, text: Schema.String })),
+    }),
+  ),
+);
+const decodeCompletion = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      choices: Schema.Array(Schema.Unknown),
+      model: Schema.optionalKey(Schema.Unknown),
+      usage: Schema.optionalKey(Schema.Unknown),
+    }),
+  ),
+);
+const decodeChoice = Schema.decodeUnknownSync(
+  Schema.Struct({
+    finish_reason: Schema.Literal('stop'),
+    message: Schema.Struct({ content: Schema.String }),
+  }),
+);
+const decodeIntentResult = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      intent: Schema.Literals(diaryIntents),
+    }),
+  ),
+  { onExcessProperty: 'error' },
+);
+const decodeSummaryResult = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      text: Schema.String,
+      facts: Schema.Array(Schema.Unknown),
+    }),
+  ),
+);
+const decodeFact = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literals(dailyFactTypes),
+    description: Schema.String,
+    source: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    area: Schema.optionalKey(Schema.Unknown),
+  }),
+);
+const decodeUsage = Schema.decodeUnknownOption(
+  Schema.Struct({ cost: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)) }),
+);
+
 const intentInstructions =
   'Classifica il messaggio per un diario personale italiano. ' +
   'Usa save per un appunto da conservare o un fatto narrato, today per una richiesta di leggere il diario di oggi, ' +
@@ -57,8 +110,14 @@ export function openRouterService(
   const isIntent = use === 'diary-intent';
   return {
     async fetch(_url, init) {
-      const input = JSON.parse(String(init?.body)) as { text?: string; sources?: DailyNoteSource[] };
-      const sources = input.sources ?? [];
+      let text: string | undefined;
+      let sources: readonly { messageId: string; text: string }[] = [];
+      try {
+        if (isIntent) text = decodeIntentInput(String(init?.body)).text;
+        else sources = decodeSummaryInput(String(init?.body)).sources;
+      } catch {
+        return new Response(null, { status: 422 });
+      }
       const response = await fetch(openRouterApi + '/chat/completions', {
         method: 'POST',
         redirect: 'manual',
@@ -80,7 +139,7 @@ export function openRouterService(
             {
               role: 'user',
               content: isIntent
-                ? JSON.stringify({ text: input.text })
+                ? JSON.stringify({ text })
                 : JSON.stringify(sources.map(({ text }, source) => ({ source, text }))),
             },
           ],
@@ -101,23 +160,22 @@ export function openRouterService(
       const bytes = await readProviderBody(response.body, 128 * 1024, init?.signal ?? undefined);
       if (!bytes) return new Response(null, { status: 422 });
       try {
-        const { choices, model, usage } = JSON.parse(new TextDecoder().decode(bytes));
+        const { choices, model, usage } = decodeCompletion(new TextDecoder().decode(bytes));
         if (metrics) {
           if (typeof model === 'string' && (model === route.model || model === route.fallback_model))
             metrics.model = model;
-          if (typeof usage?.cost === 'number' && Number.isFinite(usage.cost) && usage.cost >= 0)
-            metrics.costUsd = usage.cost;
+          const cost = decodeUsage(usage);
+          if (Option.isSome(cost)) metrics.costUsd = cost.value.cost;
         }
-        const choice = choices?.[0];
-        if (choice?.finish_reason !== 'stop' || typeof choice.message?.content !== 'string')
-          return new Response(null, { status: 422 });
-        const result = JSON.parse(choice.message.content);
-        if (isIntent) return Response.json(result);
-        if (typeof result?.text !== 'string' || !Array.isArray(result.facts))
-          return new Response(null, { status: 422 });
+        const choice = decodeChoice(choices[0]);
+        if (isIntent) return Response.json(decodeIntentResult(choice.message.content));
+        const result = decodeSummaryResult(choice.message.content);
         const facts = [];
-        for (const fact of result.facts.slice(0, 100)) {
-          if (!Number.isInteger(fact?.source) || !sources[fact.source]) continue;
+        for (const item of result.facts.slice(0, 100)) {
+          const parsed = decodeFact(item);
+          if (Option.isNone(parsed)) continue;
+          const fact = parsed.value;
+          if (!sources[fact.source]) continue;
           facts.push({
             type: fact.type,
             description: fact.description,

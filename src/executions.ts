@@ -47,3 +47,7 @@ export const decodeExecutions = Schema.decodeUnknownSync(
   Schema.mutable(Schema.Array(execution).check(Schema.isMaxLength(executionLimit))),
   { onExcessProperty: 'error' },
 );
+
+export const decodeStoredExecution = Schema.decodeUnknownOption(Schema.fromJsonString(execution), {
+  onExcessProperty: 'error',
+});

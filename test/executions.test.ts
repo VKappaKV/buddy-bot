@@ -54,3 +54,51 @@ it('keeps telemetry independent of delivery and bounds the indexed admin history
     await miniflare.dispose();
   }
 });
+
+it('preserves delivery results and original failures when waitUntil throws synchronously', async () => {
+  const { db, miniflare } = await createD1TestDatabase('execution-scheduling');
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const ctx = {
+    waitUntil: () => {
+      throw new Error('context unavailable');
+    },
+  } as unknown as ExecutionContext;
+  try {
+    await expect(
+      observeExecution(db, ctx, 'telegram', 'text', async (trace) =>
+        trace.measure('Risposta', () => 'delivered'),
+      ),
+    ).resolves.toBe('delivered');
+    const failure = new Error('original delivery failure');
+    await expect(
+      observeExecution(db, ctx, 'telegram', 'text', async (trace) =>
+        trace.measure('Risposta', () => {
+          throw failure;
+        }),
+      ),
+    ).rejects.toBe(failure);
+    expect(warning).toHaveBeenCalledTimes(2);
+  } finally {
+    warning.mockRestore();
+    await miniflare.dispose();
+  }
+});
+
+it('skips unreadable persisted payloads without hiding valid execution history', async () => {
+  const { db, miniflare } = await createD1TestDatabase('execution-corruption');
+  try {
+    await applyD1Migrations(db, ['0026_executions.sql']);
+    await observeExecution(db, undefined, 'telegram', 'text', async (trace) =>
+      trace.measure('Decisione', () => 'done'),
+    );
+    for (const payload of ['[]', 'null', '{"id":"invalid"}']) {
+      await db
+        .prepare('INSERT INTO executions(id,started_at,payload) VALUES (?,?,?)')
+        .bind(crypto.randomUUID(), Date.now(), payload)
+        .run();
+    }
+    expect(await recentExecutions(db)).toHaveLength(1);
+  } finally {
+    await miniflare.dispose();
+  }
+});

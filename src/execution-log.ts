@@ -1,13 +1,24 @@
-import { decodeExecution, executionLimit, type Execution, type ExecutionStep } from './executions.ts';
+import { Option } from 'effect';
+import { dayMs } from './calendar.ts';
+import {
+  decodeExecution,
+  decodeStoredExecution,
+  executionLimit,
+  type Execution,
+  type ExecutionStep,
+} from './executions.ts';
 
-const retentionMs = 7 * 86_400_000;
+const retentionMs = 7 * dayMs;
 
 export async function recentExecutions(db: D1Database) {
   const rows = await db
     .prepare('SELECT payload FROM executions WHERE started_at >= ? ORDER BY started_at DESC, id DESC LIMIT ?')
     .bind(Date.now() - retentionMs, executionLimit)
     .all<{ payload: string }>();
-  return rows.results.map(({ payload }) => decodeExecution(JSON.parse(payload)));
+  return rows.results.flatMap(({ payload }) => {
+    const entry = decodeStoredExecution(payload);
+    return Option.isSome(entry) ? [entry.value] : [];
+  });
 }
 
 export async function expireExecutions(db: D1Database) {
@@ -91,8 +102,14 @@ export async function observeExecution<T>(
       const task = record(db, trace, channel, input, parentId).catch(() => {
         console.warn('Buddy execution telemetry unavailable');
       });
-      if (ctx) ctx.waitUntil(task);
-      else await task;
+      if (ctx) {
+        try {
+          ctx.waitUntil(task);
+        } catch {
+          // Scheduling telemetry must not replace the work result or its original failure.
+          await task;
+        }
+      } else await task;
     }
   }
 }

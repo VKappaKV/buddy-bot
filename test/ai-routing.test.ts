@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { aiAdminPath, serveAiAdmin } from '../src/ai/admin.ts';
+import { parseCatalog } from '../src/ai/catalog.ts';
 import { openRouterService } from '../src/ai/openrouter.ts';
 import { readAiRoute } from '../src/ai/routes.ts';
 import { classifyDiaryIntent } from '../src/diary/intent.ts';
@@ -149,4 +150,72 @@ it('sends recap text without owner or message IDs and restores only valid source
     text: 'Una giornata attiva.',
     facts: [{ type: 'activity', description: 'Una corsa', sourceNoteId: 'private-message' }],
   });
+});
+
+it('validates untrusted completion requests and provider envelopes before exposing results', async () => {
+  const fetch = vi.fn(async () => completion({ intent: 'today' }));
+  vi.stubGlobal('fetch', fetch);
+  const metrics = {};
+  const service = openRouterService(
+    'key',
+    'diary-intent',
+    {
+      model: model.id,
+      fallback_model: null,
+      strategy: 'balanced',
+    },
+    metrics,
+  );
+  for (const body of ['null', '{', '{"text":42}']) {
+    expect((await service.fetch('https://intent.internal', { body })).status).toBe(422);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  for (const payload of [
+    null,
+    { choices: {} },
+    { choices: [null] },
+    { choices: [{ finish_reason: 'length', message: { content: '{"intent":"save"}' } }] },
+    { choices: [{ finish_reason: 'stop', message: { content: '{"intent":"unknown"}' } }] },
+    { choices: [{ finish_reason: 'stop', message: { content: '{"intent":"save","extra":true}' } }] },
+  ]) {
+    fetch.mockImplementationOnce(async () => Response.json(payload));
+    expect((await service.fetch('https://intent.internal', { body: '{"text":"hello"}' })).status).toBe(422);
+  }
+  fetch.mockImplementationOnce(async () =>
+    completion(
+      { intent: 'save' },
+      {
+        model: 'unexpected/model',
+        usage: { cost: -1 },
+      },
+    ),
+  );
+  expect(await (await service.fetch('https://intent.internal', { body: '{"text":"hello"}' })).json()).toEqual(
+    { intent: 'save' },
+  );
+  expect(metrics).toEqual({});
+});
+
+it('decodes catalog rows independently and tolerates missing or corrupt optional pricing', () => {
+  expect(() => parseCatalog({ data: {} })).toThrow('Catalogo OpenRouter non valido.');
+  expect(
+    parseCatalog({
+      data: [
+        null,
+        4,
+        {},
+        { ...model, architecture: null },
+        { ...model, context_length: '4096', pricing: null },
+        {
+          ...model,
+          id: 'vendor/second',
+          context_length: 4096,
+          pricing: { prompt: ' ', completion: -1, request: '0' },
+        },
+      ],
+    }),
+  ).toEqual([
+    { id: model.id, context: null, input: null, output: null, request: 0 },
+    { id: 'vendor/second', context: 4096, input: null, output: null, request: 0 },
+  ]);
 });
