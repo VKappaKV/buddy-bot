@@ -1,3 +1,6 @@
+import { Option, Schema } from 'effect';
+import { decodeLinearGraphql, linearPageInfo } from './graphql.ts';
+
 export type LinearTokenPair = {
   accessToken: string;
   refreshToken: string;
@@ -15,6 +18,27 @@ export class LinearOAuthError extends Error {
     this.kind = kind;
   }
 }
+
+const positiveInt = Schema.Int.check(Schema.isGreaterThan(0));
+const tokenResponse = Schema.Struct({
+  access_token: Schema.NonEmptyString,
+  refresh_token: Schema.NonEmptyString,
+  expires_in: positiveInt,
+  scope: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+});
+const identity = Schema.Struct({ id: Schema.NonEmptyString, name: Schema.String });
+const teamsResponse = Schema.Struct({
+  teams: Schema.Struct({ nodes: Schema.Array(identity), pageInfo: linearPageInfo }),
+});
+const projectsResponse = Schema.Struct({
+  projects: Schema.Struct({
+    nodes: Schema.Array(
+      Schema.Struct({ ...identity.fields, slug: Schema.NonEmptyString, url: Schema.NonEmptyString }),
+    ),
+    pageInfo: linearPageInfo,
+  }),
+});
+const invalidResponse = () => new LinearOAuthError('invalid-response');
 
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -49,20 +73,11 @@ export function createLinearOAuthClient(options: {
       body,
       signal,
     });
-    if (!response.ok) throw oauthHttpError(response.status, await safeJson(response));
-    const data = await safeJson(response);
-    if (
-      !isRecord(data) ||
-      typeof data.access_token !== 'string' ||
-      !data.access_token ||
-      typeof data.refresh_token !== 'string' ||
-      !data.refresh_token ||
-      typeof data.expires_in !== 'number' ||
-      !Number.isSafeInteger(data.expires_in) ||
-      data.expires_in <= 0
-    ) {
-      throw new LinearOAuthError('invalid-response');
-    }
+    if (!response.ok) throw oauthHttpError(response.status, await response.json().catch(() => null));
+    const data = Option.getOrThrowWith(
+      Schema.decodeUnknownOption(tokenResponse)(await safeJson(response)),
+      invalidResponse,
+    );
     const scopes = typeof data.scope === 'string' ? data.scope.split(/[\s,]+/u).filter(Boolean) : data.scope;
     if (
       scopes !== undefined &&
@@ -110,41 +125,37 @@ export function createLinearOAuthClient(options: {
     },
 
     async readIdentity(accessToken: string, signal?: AbortSignal): Promise<{ id: string; name: string }> {
-      const data = await graphql<{ viewer: { id: string; name: string } }>(
-        'query LinearOAuthViewer { viewer { id name } }',
-        accessToken,
-        signal,
+      const payload = await graphql('query LinearOAuthViewer { viewer { id name } }', accessToken, signal);
+      const data = Option.getOrThrowWith(
+        Schema.decodeUnknownOption(Schema.Struct({ viewer: identity }))(payload),
+        invalidResponse,
       );
-      if (
-        !data.viewer ||
-        !isRecord(data.viewer) ||
-        typeof data.viewer.id !== 'string' ||
-        typeof data.viewer.name !== 'string'
-      )
-        throw new LinearOAuthError('invalid-response');
       return { id: data.viewer.id, name: data.viewer.name };
     },
 
     async listTeams(accessToken: string, cursor?: string, signal?: AbortSignal) {
-      const data = await graphql<{ teams: Connection<{ id: string; name: string }> }>(
+      const payload = await graphql(
         'query LinearOAuthTeams($after: String) { teams(first: 16, after: $after) { nodes { id name } pageInfo { hasNextPage endCursor } } }',
         accessToken,
         signal,
         { after: cursor ?? null },
       );
-      return connectionResult(data.teams);
+      const data = Option.getOrThrowWith(Schema.decodeUnknownOption(teamsResponse)(payload), invalidResponse);
+      return connectionResult(data.teams, cursor);
     },
 
     async listProjects(accessToken: string, cursor?: string, signal?: AbortSignal) {
-      const data = await graphql<{
-        projects: Connection<{ id: string; name: string; slug: string; url: string }>;
-      }>(
+      const payload = await graphql(
         'query LinearOAuthProjects($after: String) { projects(first: 16, after: $after) { nodes { id name slug url } pageInfo { hasNextPage endCursor } } }',
         accessToken,
         signal,
         { after: cursor ?? null },
       );
-      return connectionResult(data.projects);
+      const data = Option.getOrThrowWith(
+        Schema.decodeUnknownOption(projectsResponse)(payload),
+        invalidResponse,
+      );
+      return connectionResult(data.projects, cursor);
     },
 
     async revoke(refreshToken: string, signal?: AbortSignal): Promise<void> {
@@ -154,16 +165,16 @@ export function createLinearOAuthClient(options: {
         body: new URLSearchParams({ token: refreshToken, token_type_hint: 'refresh_token' }),
         signal,
       });
-      if (!response.ok) throw oauthHttpError(response.status, await safeJson(response));
+      if (!response.ok) throw oauthHttpError(response.status, await response.json().catch(() => null));
     },
   };
 
-  async function graphql<T>(
+  async function graphql(
     query: string,
     accessToken: string,
     signal?: AbortSignal,
     variables?: Record<string, unknown>,
-  ): Promise<T> {
+  ): Promise<unknown> {
     const response = await request('https://api.linear.app/graphql', {
       method: 'POST',
       headers: {
@@ -173,46 +184,33 @@ export function createLinearOAuthClient(options: {
       body: JSON.stringify({ query, variables }),
       signal,
     });
-    if (!response.ok) throw oauthHttpError(response.status, await safeJson(response));
-    const payload = await safeJson(response);
-    if (!isRecord(payload) || !isRecord(payload.data) || Array.isArray(payload.errors)) {
-      if (isRecord(payload) && Array.isArray(payload.errors)) {
-        const codes = payload.errors.map((error) =>
-          isRecord(error) && isRecord(error.extensions) ? error.extensions.code : undefined,
-        );
-        throw new LinearOAuthError(
-          codes.some((code) => code === 'UNAUTHENTICATED') ? 'unauthorized' : 'unavailable',
-        );
-      }
-      throw new LinearOAuthError('invalid-response');
+    if (!response.ok) throw oauthHttpError(response.status, await response.json().catch(() => null));
+    const result = decodeLinearGraphql(await safeJson(response));
+    if (!result.ok) {
+      throw new LinearOAuthError(result.reason === 'provider-error' ? 'unavailable' : result.reason);
     }
-    return payload.data as T;
+    return result.data;
   }
 }
 
 type Connection<T> = {
-  nodes: T[];
+  nodes: readonly T[];
   pageInfo: { hasNextPage: boolean; endCursor: string | null };
 };
 
-function connectionResult<T>(connection: Connection<T>): { items: T[]; nextCursor: string | null } {
+function connectionResult<T>(
+  connection: Connection<T>,
+  cursor?: string,
+): { items: T[]; nextCursor: string | null } {
   if (
-    !isRecord(connection) ||
-    !Array.isArray(connection.nodes) ||
-    !isRecord(connection.pageInfo) ||
-    typeof connection.pageInfo.hasNextPage !== 'boolean' ||
-    (connection.pageInfo.endCursor !== null && typeof connection.pageInfo.endCursor !== 'string')
+    connection.nodes.length > 16 ||
+    (connection.pageInfo.hasNextPage &&
+      (!connection.pageInfo.endCursor || connection.pageInfo.endCursor === cursor))
   ) {
-    throw new LinearOAuthError('invalid-response');
+    throw invalidResponse();
   }
-  if (
-    connection.nodes.some(
-      (node) => !isRecord(node) || typeof node.id !== 'string' || typeof node.name !== 'string',
-    )
-  )
-    throw new LinearOAuthError('invalid-response');
   return {
-    items: connection.nodes,
+    items: [...connection.nodes],
     nextCursor: connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null,
   };
 }

@@ -1,3 +1,5 @@
+import { Option, Schema } from 'effect';
+import { decodeLinearGraphql, linearPageInfo } from './graphql.ts';
 import type { EvidencePage, EvidenceSource, EvidenceWindow } from '../integration/evidence/model.ts';
 
 const LINEAR_API = 'https://api.linear.app/graphql';
@@ -16,6 +18,24 @@ const QUERY = `query EvidenceIssues($filter: IssueFilter!, $first: Int!, $after:
     pageInfo { hasNextPage endCursor }
   }
 }`;
+
+const reference = Schema.NullOr(Schema.Struct({ id: Schema.String }));
+const issuesResponse = Schema.Struct({
+  issues: Schema.Struct({
+    nodes: Schema.Array(
+      Schema.Struct({
+        id: Schema.NonEmptyString,
+        updatedAt: Schema.String,
+        team: reference,
+        project: reference,
+        identifier: Schema.optional(Schema.Unknown),
+        url: Schema.optional(Schema.Unknown),
+      }),
+    ),
+    pageInfo: linearPageInfo,
+  }),
+});
+const invalidResponse = () => new LinearEvidenceError('invalid_response');
 
 function safeUrl(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -99,36 +119,22 @@ export async function fetchLinearEvidencePage(input: {
   } catch {
     throw new LinearEvidenceError('invalid_response');
   }
-  if (!payload || typeof payload !== 'object') throw new LinearEvidenceError('invalid_response');
-  const root = payload as Record<string, unknown>;
-  if (Array.isArray(root.errors) && root.errors.length > 0) {
-    const denied = root.errors.some((error: unknown) => {
-      if (!error || typeof error !== 'object' || !('extensions' in error)) return false;
-      const { extensions } = error;
-      return (
-        !!extensions &&
-        typeof extensions === 'object' &&
-        'code' in extensions &&
-        extensions.code === 'UNAUTHENTICATED'
-      );
-    });
-    throw new LinearEvidenceError(denied ? 'unauthorized' : 'provider_error');
+  const result = decodeLinearGraphql(payload);
+  if (!result.ok) {
+    throw new LinearEvidenceError(
+      result.reason === 'invalid-response'
+        ? 'invalid_response'
+        : result.reason === 'provider-error'
+          ? 'provider_error'
+          : result.reason,
+    );
   }
-  const data = root.data as Record<string, unknown> | undefined;
-  const connection = data?.issues as Record<string, unknown> | undefined;
-  const pageInfo = connection?.pageInfo as Record<string, unknown> | undefined;
-  if (
-    !connection ||
-    !Array.isArray(connection.nodes) ||
-    !pageInfo ||
-    typeof pageInfo.hasNextPage !== 'boolean' ||
-    (pageInfo.endCursor !== null && typeof pageInfo.endCursor !== 'string') ||
-    connection.nodes.length > PAGE_SIZE
-  ) {
-    throw new LinearEvidenceError('invalid_response');
-  }
-  const hasNext = pageInfo.hasNextPage;
-  const endCursor = pageInfo.endCursor as string | null;
+  const { issues: connection } = Option.getOrThrowWith(
+    Schema.decodeUnknownOption(issuesResponse)(result.data),
+    invalidResponse,
+  );
+  if (connection.nodes.length > PAGE_SIZE) throw invalidResponse();
+  const { hasNextPage: hasNext, endCursor } = connection.pageInfo;
   if (
     (hasNext && (!endCursor || endCursor === cursor)) ||
     (!hasNext && endCursor !== null && endCursor === cursor)
@@ -137,19 +143,8 @@ export async function fetchLinearEvidencePage(input: {
   }
 
   const events = connection.nodes
-    .map((value) => {
-      if (!value || typeof value !== 'object') throw new LinearEvidenceError('invalid_response');
-      const issue = value as Record<string, unknown>;
-      const team = issue.team as Record<string, unknown> | null;
-      const project = issue.project as Record<string, unknown> | null;
-      if (
-        typeof issue.id !== 'string' ||
-        !issue.id ||
-        typeof issue.updatedAt !== 'string' ||
-        (team !== null && (!team || typeof team.id !== 'string')) ||
-        (project !== null && (!project || typeof project.id !== 'string'))
-      )
-        throw new LinearEvidenceError('invalid_response');
+    .map((issue) => {
+      const { team, project } = issue;
       const membership =
         source.kind === 'team' ? team?.id === source.remoteId : project?.id === source.remoteId;
       if (!membership) throw new LinearEvidenceError('invalid_response');
