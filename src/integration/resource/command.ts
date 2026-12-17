@@ -1,142 +1,35 @@
-import type { IntegrationProvider } from '../launch.ts';
-import type { IntegrationGrantStore } from '../grant-store.ts';
+import {
+  safeLabel,
+  githubInstallationsView,
+  githubRepositoriesView,
+  linearResourcesView,
+  selectedResourcesView,
+} from './view.ts';
+import { providerName, type IntegrationProvider } from '../launch.ts';
 import { GithubOAuthError, type GithubOAuthClient } from '../../github/oauth.ts';
-import { createIntegrationResourceStore } from './store.ts';
-import { getLinearAccess } from '../../linear/refresh.ts';
-import { createLinearOAuthClient, LinearOAuthError } from '../../linear/oauth.ts';
+import { LinearOAuthError, type createLinearOAuthClient } from '../../linear/oauth.ts';
+import type { IntegrationGrantStore } from '../grant-store.ts';
+import type { createIntegrationResourceStore, IntegrationResourceKind } from './store.ts';
+import {
+  connectedGrant,
+  githubInstallations,
+  githubRepositoryPage,
+  linearResourcePage,
+  linearWithAccess,
+} from './provider-access.ts';
+import { tokens, pageNumber, isProvider, validId, linearCursor } from './pagination.ts';
 
-type ResourceStore = ReturnType<typeof createIntegrationResourceStore>;
-type ResourceKind = 'repository' | 'team' | 'project';
-type LinearClient = ReturnType<typeof createLinearOAuthClient>;
-
-type HandlerInput = {
+export type HandlerInput = {
   action: 'browse' | 'select' | 'remove';
   args: string;
   ownerId: string;
   commandId: string;
   grants: IntegrationGrantStore;
-  resources: ResourceStore;
+  resources: ReturnType<typeof createIntegrationResourceStore>;
   github?: GithubOAuthClient;
-  linear?: LinearClient;
+  linear?: ReturnType<typeof createLinearOAuthClient>;
   githubAppSlug?: string;
 };
-
-const PAGE_SIZE = 16;
-const DISPLAY_LIMIT = 16;
-const MAX_REPLY_LENGTH = 3_500;
-const providerName = (provider: IntegrationProvider) => (provider === 'github' ? 'GitHub' : 'Linear');
-
-function tokens(args: string): string[] {
-  return args.trim().split(/\s+/u).filter(Boolean);
-}
-
-function pageNumber(value: string | undefined): number | null {
-  if (value === undefined) return 1;
-  if (!/^\d{1,6}$/u.test(value)) return null;
-  const page = Number(value);
-  return Number.isSafeInteger(page) && page >= 1 ? page : null;
-}
-
-function githubCursor(path: string, page: number): string {
-  const url = new URL(path, 'https://api.github.com');
-  url.searchParams.set('page', String(page));
-  url.searchParams.set('per_page', String(PAGE_SIZE));
-  return url.toString();
-}
-
-function githubNextPage(cursor: string | null, expectedPath: string): number | null {
-  if (!cursor) return null;
-  try {
-    const url = new URL(cursor);
-    if (url.protocol !== 'https:' || url.origin !== 'https://api.github.com' || url.pathname !== expectedPath)
-      return null;
-    if ([...url.searchParams.keys()].some((key) => key !== 'page' && key !== 'per_page')) return null;
-    if (url.searchParams.getAll('page').length !== 1 || url.searchParams.getAll('per_page').length > 1)
-      return null;
-    const next = pageNumber(url.searchParams.get('page') ?? undefined);
-    return next;
-  } catch {
-    return null;
-  }
-}
-
-function githubAppInstallLink(slug: string | undefined): string | null {
-  if (!slug || !/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/iu.test(slug)) return null;
-  return `https://github.com/apps/${encodeURIComponent(slug)}/installations/new`;
-}
-
-function safeLabel(value: string): string {
-  return (
-    value
-      .replace(/\p{Cc}/gu, ' ')
-      .replace(/\s+/gu, ' ')
-      .trim()
-      .slice(0, 180) || 'Senza nome'
-  );
-}
-
-function bounded(lines: string[]): string {
-  const text = lines.join('\n');
-  if (text.length <= MAX_REPLY_LENGTH) return text;
-  return `${text.slice(0, MAX_REPLY_LENGTH - 40).trimEnd()}\n… elenco abbreviato.`;
-}
-
-function isProvider(value: string | undefined): value is IntegrationProvider {
-  return value === 'github' || value === 'linear';
-}
-
-function validId(value: string | undefined): value is string {
-  return !!value && value.length <= 500 && !/\p{Cc}/u.test(value);
-}
-
-function linearCursor(value: string | undefined): string | undefined | null {
-  if (value === undefined) return undefined;
-  try {
-    const decoded = decodeURIComponent(value);
-    if (!decoded || decoded.length > 500 || /\p{Cc}/u.test(decoded)) return null;
-    return decoded;
-  } catch {
-    return null;
-  }
-}
-
-function encodedCursor(value: string): string {
-  return encodeURIComponent(value);
-}
-
-async function connectedGrant(input: HandlerInput, provider: IntegrationProvider) {
-  const grant = await input.grants.readGrant(input.ownerId, provider);
-  if (!grant || grant.status !== 'connected' || !grant.credentials?.accessToken) return null;
-  return { ...grant, credentials: grant.credentials };
-}
-
-async function githubInstallations(
-  input: HandlerInput,
-  token: string,
-  firstPage: number,
-  signal: AbortSignal,
-) {
-  const path = '/user/installations';
-  return input.github!.listInstallations(token, githubCursor(path, firstPage), signal);
-}
-
-async function installationBelongsToOwner(
-  input: HandlerInput,
-  token: string,
-  installationId: string,
-  signal: AbortSignal,
-): Promise<boolean> {
-  let cursor: string | undefined;
-  const visited = new Set<string>();
-  for (let page = 0; page < 50; page += 1) {
-    const result = await input.github!.listInstallations(token, cursor, signal);
-    if (result.items.some((item) => item.id === installationId)) return true;
-    if (!result.nextCursor || visited.has(result.nextCursor)) return false;
-    visited.add(result.nextCursor);
-    cursor = result.nextCursor;
-  }
-  return false;
-}
 
 async function browseGithub(input: HandlerInput, args: string[], signal: AbortSignal): Promise<string> {
   if (!input.github) return 'La consultazione GitHub non è disponibile al momento.';
@@ -149,92 +42,24 @@ async function browseGithub(input: HandlerInput, args: string[], signal: AbortSi
     const page = pageNumber(installationId === 'pagina' ? args[1] : undefined);
     if (page === null)
       return 'La pagina deve essere un numero positivo. Usa /risorse github pagina <numero>.';
-    const result = await githubInstallations(input, grant.credentials.accessToken, page, signal);
-    const lines = [`Installazioni ${providerName('github')} (pagina ${page})`];
-    for (const installation of result.items.slice(0, DISPLAY_LIMIT)) {
-      lines.push(`• ${safeLabel(installation.name)} · ID ${installation.id}`);
-    }
-    if (result.items.length === 0) {
-      lines.push('Non risultano installazioni accessibili con questo collegamento.');
-      const link = githubAppInstallLink(input.githubAppSlug);
-      if (link) lines.push(`Installa l’app GitHub: ${link}`);
-    } else {
-      lines.push(`Per vedere i repository: /risorse github <installationId> [pagina]`);
-    }
-    const next = githubNextPage(result.nextCursor, '/user/installations');
-    if (next !== null) lines.push(`Pagina successiva: /risorse github pagina ${next}`);
-    return bounded(lines);
+    const result = await githubInstallations(input.github, grant.credentials.accessToken, page, signal);
+    return githubInstallationsView(result, page, input.githubAppSlug);
   }
   if (!/^\d{1,30}$/u.test(installationId)) return 'L’ID installazione non è valido.';
   const page = pageNumber(args[1]);
   if (page === null)
     return 'La pagina deve essere un numero positivo. Usa /risorse github <installationId> [pagina].';
-  if (!(await installationBelongsToOwner(input, grant.credentials.accessToken, installationId, signal))) {
-    return 'Questa installazione non è disponibile per il collegamento GitHub corrente.';
-  }
-  const path = `/user/installations/${installationId}/repositories`;
-  const result = await input.github.listRepositories(
+  const result = await githubRepositoryPage(
+    input.github,
     grant.credentials.accessToken,
     installationId,
-    githubCursor(path, page),
+    page,
     signal,
   );
-  const lines = [`Repository GitHub (installazione ${installationId}, pagina ${page})`];
-  for (const repository of result.items.slice(0, DISPLAY_LIMIT)) {
-    const label = safeLabel(repository.fullName ?? repository.name);
-    lines.push(`• ${label} · ID ${repository.id}`);
-  }
-  if (result.items.length === 0) lines.push('Nessun repository accessibile in questa pagina.');
-  else lines.push(`Per seguire un repository: /segui github ${installationId} <repositoryId> ${page}`);
-  const next = githubNextPage(result.nextCursor, path);
-  if (next !== null) lines.push(`Pagina successiva: /risorse github ${installationId} ${next}`);
-  return bounded(lines);
+  if (result.status === 'forbidden')
+    return 'Questa installazione non è disponibile per il collegamento GitHub corrente.';
+  return githubRepositoriesView(result, installationId, page);
 }
-
-type LinearAccess = { accessToken: string; revision: number };
-
-async function linearWithAccess<T>(
-  input: HandlerInput,
-  work: (access: LinearAccess) => Promise<T>,
-): Promise<T | string> {
-  if (!input.linear) return 'La consultazione Linear non è disponibile al momento.';
-  let access = await getLinearAccess({ ownerId: input.ownerId, store: input.grants, oauth: input.linear });
-  if (access.status !== 'ready') {
-    if (access.status === 'missing')
-      return 'Collega Linear con /collega linear prima di consultare le risorse.';
-    if (access.status === 'reauth')
-      return 'Il collegamento Linear richiede di nuovo l’autorizzazione. Usa /collega linear.';
-    return 'Il collegamento Linear è in aggiornamento. Riprova tra poco.';
-  }
-  try {
-    return await work({ accessToken: access.accessToken, revision: access.revision });
-  } catch (error) {
-    if (!(error instanceof LinearOAuthError) || error.kind !== 'unauthorized') {
-      return 'Non riesco a leggere le risorse Linear al momento. Riprova più tardi.';
-    }
-  }
-  access = await getLinearAccess({
-    ownerId: input.ownerId,
-    store: input.grants,
-    oauth: input.linear,
-    force: true,
-  });
-  if (access.status !== 'ready') {
-    if (access.status === 'reauth')
-      return 'Il collegamento Linear richiede di nuovo l’autorizzazione. Usa /collega linear.';
-    return 'Il collegamento Linear è in aggiornamento. Riprova tra poco.';
-  }
-  try {
-    return await work({ accessToken: access.accessToken, revision: access.revision });
-  } catch {
-    return 'Non riesco a leggere le risorse Linear al momento. Riprova più tardi.';
-  }
-}
-
-type LinearPage = {
-  items: Array<{ id: string; name: string; slug?: string; url?: string }>;
-  nextCursor: string | null;
-};
 
 async function browseLinear(input: HandlerInput, args: string[], signal: AbortSignal): Promise<string> {
   if (args.length > 2) return 'Usa /risorse linear [team|project [cursore]].';
@@ -244,24 +69,11 @@ async function browseLinear(input: HandlerInput, args: string[], signal: AbortSi
   const cursor = linearCursor(args[1]);
   if (cursor === null)
     return 'Il cursore non è valido. Usa /risorse linear team oppure /risorse linear project.';
-  const result = await linearWithAccess(input, (access) =>
-    kind === 'team'
-      ? input.linear!.listTeams(access.accessToken, cursor ?? undefined, signal)
-      : input.linear!.listProjects(access.accessToken, cursor ?? undefined, signal),
+  const result = await linearWithAccess(input, (access, linear) =>
+    linearResourcePage(linear, access.accessToken, kind, cursor, signal),
   );
-  if (typeof result === 'string') return result;
-  const items = (result as LinearPage).items;
-  const lines = [`${kind === 'team' ? 'Team' : 'Progetti'} Linear`];
-  for (const item of items.slice(0, DISPLAY_LIMIT)) lines.push(`• ${safeLabel(item.name)} · ID ${item.id}`);
-  if (items.length === 0) lines.push('Non risultano risorse in questa pagina.');
-  else
-    lines.push(
-      `Per seguire un elemento: /segui linear ${kind} <id>${cursor ? ` ${encodedCursor(cursor)}` : ''}`,
-    );
-  if (result.nextCursor) {
-    lines.push(`Pagina successiva: /risorse linear ${kind} ${encodedCursor(result.nextCursor)}`);
-  }
-  return bounded(lines);
+  if (result.status === 'unavailable') return result.message;
+  return linearResourcesView(result.value, kind, cursor);
 }
 
 async function listSelected(
@@ -273,21 +85,7 @@ async function listSelected(
   if (!grant || grant.status !== 'connected')
     return `Collega ${providerName(provider)} con /collega ${provider} per vedere le risorse seguite.`;
   const selected = await input.resources.list(input.ownerId, provider);
-  const pageCount = Math.max(1, Math.ceil(selected.length / DISPLAY_LIMIT));
-  if (page > pageCount) return `La pagina richiesta non esiste. Sono disponibili ${pageCount} pagine.`;
-  const pageItems = selected.slice((page - 1) * DISPLAY_LIMIT, page * DISPLAY_LIMIT);
-  const lines = [`Risorse ${providerName(provider)} seguite (pagina ${page}/${pageCount})`];
-  for (const item of pageItems) {
-    lines.push(`• ${item.kind}: ${safeLabel(item.label)} · ID ${item.remoteId}`);
-  }
-  if (selected.length === 0) lines.push('Non hai ancora scelto risorse.');
-  else
-    lines.push(
-      `Per rimuoverne una: /rimuovirisorsa ${provider} <${provider === 'github' ? 'repository' : 'team|project'}> <id>`,
-    );
-  if (selected.length > DISPLAY_LIMIT) lines.push(`Mostrate ${pageItems.length} di ${selected.length}.`);
-  if (page < pageCount) lines.push(`Pagina successiva: /risorse selezionate ${provider} ${page + 1}`);
-  return bounded(lines);
+  return selectedResourcesView(selected, provider, page);
 }
 
 async function selectResource(input: HandlerInput, args: string[], signal: AbortSignal): Promise<string> {
@@ -309,15 +107,15 @@ async function selectResource(input: HandlerInput, args: string[], signal: Abort
     const grant = await connectedGrant(input, provider);
     if (!grant) return 'Collega GitHub con /collega github prima di seguire un repository.';
     if (!input.github) return 'La selezione GitHub non è disponibile al momento.';
-    if (!(await installationBelongsToOwner(input, grant.credentials.accessToken, kind, signal)))
-      return 'Questa installazione non è disponibile per il collegamento GitHub corrente.';
-    const path = `/user/installations/${kind}/repositories`;
-    const result = await input.github.listRepositories(
+    const result = await githubRepositoryPage(
+      input.github,
       grant.credentials.accessToken,
       kind,
-      githubCursor(path, page),
+      page,
       signal,
     );
+    if (result.status === 'forbidden')
+      return 'Questa installazione non è disponibile per il collegamento GitHub corrente.';
     const repository = result.items.find((item) => item.id === id);
     if (!repository)
       return 'Il repository non compare nella pagina indicata. Consulta /risorse github e riprova.';
@@ -341,11 +139,8 @@ async function selectResource(input: HandlerInput, args: string[], signal: Abort
   }
   const cursor = linearCursor(extra);
   if (cursor === null) return 'Il cursore non è valido. Consulta di nuovo /risorse linear.';
-  const outcome = await linearWithAccess(input, async (access) => {
-    const result =
-      kind === 'team'
-        ? await input.linear!.listTeams(access.accessToken, cursor, signal)
-        : await input.linear!.listProjects(access.accessToken, cursor, signal);
+  const outcome = await linearWithAccess(input, async (access, linear) => {
+    const result = await linearResourcePage(linear, access.accessToken, kind, cursor, signal);
     const resource = result.items.find((item) => item.id === id);
     if (!resource)
       return { message: 'La risorsa non compare nella pagina indicata. Consulta /risorse linear e riprova.' };
@@ -366,7 +161,7 @@ async function selectResource(input: HandlerInput, args: string[], signal: Abort
         : 'Il collegamento è cambiato mentre salvavo. Riprova a consultare le risorse.',
     };
   });
-  return typeof outcome === 'string' ? outcome : outcome.message;
+  return outcome.status === 'unavailable' ? outcome.message : outcome.value.message;
 }
 
 async function removeResource(input: HandlerInput, args: string[]): Promise<string> {
@@ -383,7 +178,7 @@ async function removeResource(input: HandlerInput, args: string[]): Promise<stri
   const removed = await input.resources.remove({
     ownerId: input.ownerId,
     provider,
-    kind: kind as ResourceKind,
+    kind: kind as IntegrationResourceKind,
     remoteId: id,
     now: Date.now(),
     commandId: input.commandId,
