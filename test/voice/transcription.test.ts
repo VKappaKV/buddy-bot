@@ -15,6 +15,18 @@ function stubResponse(response: Response) {
   return fetchMock;
 }
 
+it('encodes only the supplied audio view, including high bytes and Base64 padding', async () => {
+  const fetchMock = stubResponse(Response.json({ success: true, result: { text: 'ok' } }));
+  const bytes = Uint8Array.of(0x11, 0xfb, 0xff, 0x00, 0x80, 0x22);
+
+  await transcribeVoice(bytes.subarray(1, 5), ACCOUNT_ID, TOKEN);
+
+  expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+    audio: '+/8AgA==',
+    task: 'transcribe',
+  });
+});
+
 it.each([3036, '3036'])('classifies Workers AI daily quota code %s', async (code) => {
   const fetchMock = stubResponse(
     Response.json({ errors: [{ code, message: `sensitive body ${TOKEN}` }] }, { status: 429 }),

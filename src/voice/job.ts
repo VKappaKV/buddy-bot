@@ -2,6 +2,7 @@ import { isCalendarDay } from '../calendar.ts';
 import { cancelBody, readProviderBody } from '../provider-body.ts';
 
 export type VoiceJob = {
+  executionId?: string;
   messageId: string;
   threadId: string;
   userId: string;
@@ -16,6 +17,7 @@ const MAX_AUDIO_BYTES = 1024 * 1024;
 const MAX_METADATA_BYTES = 64 * 1024;
 const TELEGRAM_TIMEOUT_MS = 10_000;
 const JOB_KEYS = new Set([
+  'executionId',
   'messageId',
   'threadId',
   'userId',
@@ -42,6 +44,9 @@ export function decodeVoiceJob(input: unknown): VoiceJob | undefined {
   const value = input as Record<string, unknown>;
   if (Object.keys(value).some((key) => !JOB_KEYS.has(key))) return undefined;
   if (
+    (value.executionId !== undefined &&
+      (typeof value.executionId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(value.executionId))) ||
     !boundedString(value.messageId, 256) ||
     !boundedString(value.threadId, 256) ||
     !boundedString(value.userId, 256) ||
@@ -62,6 +67,7 @@ export function decodeVoiceJob(input: unknown): VoiceJob | undefined {
     return undefined;
   }
   return {
+    ...(value.executionId === undefined ? {} : { executionId: value.executionId }),
     messageId: value.messageId,
     threadId: value.threadId,
     userId: value.userId,

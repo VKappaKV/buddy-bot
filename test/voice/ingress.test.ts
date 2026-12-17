@@ -114,7 +114,10 @@ test('Telegram voice ingress awaits queue.send, returns 503 on rejection, and pe
   if ('response' in first) assert.fail(`webhook returned before queue.send: ${first.response}`);
   const { job } = first;
   assert.equal(responseSettled, false, 'webhook response remains pending until queue.send completes');
-  assert.deepEqual(job, {
+  assert.ok(job && typeof job === 'object' && 'executionId' in job);
+  const { executionId, ...payload } = job;
+  assert.match(String(executionId), /^[a-f0-9-]{36}$/u);
+  assert.deepEqual(payload, {
     messageId: `${owner}:701`,
     threadId: `telegram:${owner}`,
     userId: owner,

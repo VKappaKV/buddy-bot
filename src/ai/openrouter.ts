@@ -46,7 +46,14 @@ const recapInstructions =
   'activity è un’azione svolta, progress un avanzamento, commitment un impegno futuro, reflection una riflessione. ' +
   'Usa area breve se riconoscibile, altrimenti null. Limita la description a 500 caratteri.';
 
-export function openRouterService(apiKey: string, use: AiUse, route: AiRoute): Pick<Fetcher, 'fetch'> {
+export type InferenceMetrics = { model?: string; costUsd?: number };
+
+export function openRouterService(
+  apiKey: string,
+  use: AiUse,
+  route: AiRoute,
+  metrics?: InferenceMetrics,
+): Pick<Fetcher, 'fetch'> {
   const isIntent = use === 'diary-intent';
   return {
     async fetch(_url, init) {
@@ -94,7 +101,13 @@ export function openRouterService(apiKey: string, use: AiUse, route: AiRoute): P
       const bytes = await readProviderBody(response.body, 128 * 1024, init?.signal ?? undefined);
       if (!bytes) return new Response(null, { status: 422 });
       try {
-        const { choices } = JSON.parse(new TextDecoder().decode(bytes));
+        const { choices, model, usage } = JSON.parse(new TextDecoder().decode(bytes));
+        if (metrics) {
+          if (typeof model === 'string' && (model === route.model || model === route.fallback_model))
+            metrics.model = model;
+          if (typeof usage?.cost === 'number' && Number.isFinite(usage.cost) && usage.cost >= 0)
+            metrics.costUsd = usage.cost;
+        }
         const choice = choices?.[0];
         if (choice?.finish_reason !== 'stop' || typeof choice.message?.content !== 'string')
           return new Response(null, { status: 422 });

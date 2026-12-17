@@ -1,4 +1,6 @@
 import { readUtf8Body } from '../provider-body.ts';
+import { executionsPath } from '../executions.ts';
+import { recentExecutions } from '../execution-log.ts';
 import { fetchCatalog } from './catalog.ts';
 import {
   aiAdminPath,
@@ -50,6 +52,10 @@ export async function serveAiAdmin(
       headers: { ...headers, 'WWW-Authenticate': 'Basic realm="Buddy AI", charset="UTF-8"' },
     });
 
+  if (url.pathname === executionsPath) {
+    if (request.method !== 'GET') return reply('Metodo non consentito.', 405);
+    return Response.json(await recentExecutions(db), { headers });
+  }
   if (request.method === 'POST') {
     if (request.headers.get('origin') !== url.origin) return reply('Origine non valida.', 403);
     if (request.headers.get('content-type')?.split(';')[0] !== 'application/x-www-form-urlencoded')
@@ -63,6 +69,7 @@ export async function serveAiAdmin(
     if (action === 'restore') {
       await saveAiRoute(db, use, null);
     } else {
+      if (form.has('provider') && form.get('provider') !== 'openrouter') return reply('Provider non valido.', 400);
       if (action !== 'save' || !hasApiKey) return reply('OpenRouter non configurato.', 400);
       const route = parseRoute(
         form.get('model')?.trim() ?? '',
@@ -102,7 +109,7 @@ export async function serveAiAdmin(
       )
       .join('');
     return `<form method="post" action="${aiAdminPath}">
-      <fieldset><legend>${label}</legend>
+      <fieldset><legend>${label}${use === 'diary-intent' ? ' · Interpretazione dei messaggi' : ''}</legend>
       <p>Instradamento configurato: ${route && hasApiKey ? 'OpenRouter' : 'Percorso predefinito'}</p>
       <input type="hidden" name="use" value="${use}">
       <p><label>Modello principale <input name="model" maxlength="160" value="${html(route?.model ?? '')}"></label></p>
@@ -116,8 +123,8 @@ export async function serveAiAdmin(
   return new Response(
     `<!doctype html>
     <html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Routing AI · Buddy</title></head><body><main>
-    <h1>Routing AI</h1>
+    <title>Pipeline AI · Buddy</title></head><body><main>
+    <h1>Pipeline AI</h1>
     ${url.searchParams.get('saved') === '1' ? '<p role="status">Impostazione salvata.</p>' : ''}
     ${hasApiKey ? '' : '<p>Configura il segreto OpenRouter nel Worker per attivare i modelli.</p>'}
     <p>Per confrontare i modelli esegui <code>pnpm ai:models</code>. Il modello di riserva viene provato quando OpenRouter può ripetere una richiesta fallita.</p>
