@@ -32,6 +32,25 @@ it('accepts metadata-only voice jobs and rejects malformed, oversized, or audio-
   expect(decodeVoiceJob({ ...validJob, audio: 'base64-audio-data' })).toBeUndefined();
 });
 
+it.each([
+  { sentAt: Number.MAX_SAFE_INTEGER + 1 },
+  { sentAt: -1 },
+  { fileSize: 1.5 },
+  { fileSize: Number.NaN },
+  { caption: 'x'.repeat(4097) },
+  { executionId: '00000000-0000-0000-0000-000000000000' },
+])('rejects invalid bounded voice metadata %j', (invalid) => {
+  expect(decodeVoiceJob({ ...validJob, ...invalid })).toBeUndefined();
+});
+
+it('omits absent optional metadata and rejects an array at the queue boundary', () => {
+  const decoded = decodeVoiceJob({ ...validJob, fileSize: undefined, executionId: undefined });
+  expect(decoded).toBeDefined();
+  expect(Object.hasOwn(decoded!, 'fileSize')).toBe(false);
+  expect(Object.hasOwn(decoded!, 'executionId')).toBe(false);
+  expect(decodeVoiceJob([validJob])).toBeUndefined();
+});
+
 it('resolves a fresh Telegram file path and returns the fetched bytes', async () => {
   const bytes = new Uint8Array([0x4f, 0x67, 0x67, 0x53]);
   const fetchMock = vi

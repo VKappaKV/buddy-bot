@@ -1,3 +1,4 @@
+import { logger, type Env } from '../runtime/env.ts';
 import { sha256Hex } from '../crypto.ts';
 import {
   TelegramAdapter,
@@ -51,4 +52,19 @@ export class BuddyTelegramAdapter extends TelegramAdapter {
       ctx ? { ...options, waitUntil: (task) => ctx.waitUntil(task) } : options,
     );
   }
+}
+
+export function telegramAdapter(env: Env, ctx?: ExecutionContext) {
+  const token = env.TELEGRAM_BOT_TOKEN || env.TELEGRAM_TOKEN;
+  if (!token || !env.TELEGRAM_WEBHOOK_SECRET) throw new Error('Telegram adapter unavailable');
+  const config = {
+    botToken: token,
+    secretToken: env.TELEGRAM_WEBHOOK_SECRET,
+    mode: 'webhook',
+    apiUrl: env.TELEGRAM_API_URL,
+    persistThreadHistory: false,
+    longMessages: 'split',
+    logger,
+  } as const;
+  return new BuddyTelegramAdapter(config, Boolean(env.VOICE_QUEUE), ctx);
 }

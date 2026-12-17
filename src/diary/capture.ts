@@ -1,6 +1,12 @@
 import { isCalendarDay } from '../calendar.ts';
 import { Effect, Schema } from 'effect';
-import { TelegramVoiceUnavailable } from '../voice/job.ts';
+import {
+  TelegramVoiceUnavailable,
+  maxAudioBytes,
+  VoiceFailure,
+  TerminalVoiceUnavailable,
+  WorkersAIQuotaExhausted,
+} from '../voice/job.ts';
 import { Incoming, type Receipt } from './message.ts';
 import { DiaryStorage, storage } from './store.ts';
 export { cloudflareDiary } from './store.ts';
@@ -10,22 +16,18 @@ type Voice = {
   download?: () => Promise<Uint8Array | ArrayBuffer>;
 };
 type Transcribe = (bytes: Uint8Array) => Promise<string>;
-export type RouteDiaryText = (message: typeof Incoming.Type) => Promise<(() => Promise<unknown>) | undefined>;
-
-class VoiceFailure extends Schema.TaggedError<VoiceFailure>()('VoiceFailure', {
-  cause: Schema.optionalKey(Schema.Defect()),
-}) {}
-
-class TerminalVoiceUnavailable extends Schema.TaggedError<TerminalVoiceUnavailable>()(
-  'TerminalVoiceUnavailable',
-  {},
-) {}
+export type DiaryTextDecision =
+  | { action: 'save' }
+  | { action: 'reply'; send: () => Promise<unknown> }
+  | { action: 'skip' };
+/** Legacy callback routes are normalized at the capture boundary. */
+export type RouteDiaryText = (
+  message: typeof Incoming.Type,
+) => Promise<DiaryTextDecision | (() => Promise<unknown>) | undefined>;
 
 class ReplyFailure extends Schema.TaggedError<ReplyFailure>()('ReplyFailure', {
   cause: Schema.Defect(),
 }) {}
-
-const audioLimit = 1024 * 1024;
 
 export const capture = Effect.fn('capture')(function* (
   input: unknown,
@@ -62,7 +64,8 @@ export const capture = Effect.fn('capture')(function* (
   if (state === 'new') {
     if (voice) {
       const download = voice.download;
-      if (!download || (voice.size ?? 0) > audioLimit) return yield* new VoiceFailure({});
+      if (!download) return yield* new VoiceFailure({ reason: 'download' });
+      if ((voice.size ?? 0) > maxAudioBytes) return yield* new VoiceFailure({ reason: 'size' });
       const diagnoseVoice = (feedback: string) =>
         diary
           .claimVoiceDiagnostic(message)
@@ -72,7 +75,7 @@ export const capture = Effect.fn('capture')(function* (
         catch: (cause) =>
           cause instanceof TelegramVoiceUnavailable
             ? new TerminalVoiceUnavailable({})
-            : new VoiceFailure({ cause }),
+            : new VoiceFailure({ reason: 'download', cause }),
       }).pipe(
         Effect.catchTag('TerminalVoiceUnavailable', () =>
           diagnoseVoice('Non riesco più a scaricare quel vocale. Inviamelo di nuovo oppure scrivimi.').pipe(
@@ -81,10 +84,15 @@ export const capture = Effect.fn('capture')(function* (
         ),
       );
       if (bytes === undefined) return;
-      if (!bytes.byteLength || bytes.byteLength > audioLimit) return yield* new VoiceFailure({});
+      if (!bytes.byteLength || bytes.byteLength > maxAudioBytes)
+        return yield* new VoiceFailure({ reason: 'size' });
       const transcript = yield* Effect.tryPromise({
         try: () => transcribe(new Uint8Array(bytes)),
-        catch: (cause) => new VoiceFailure({ cause }),
+        catch: (cause) =>
+          new VoiceFailure({
+            reason: cause instanceof WorkersAIQuotaExhausted ? 'quota' : 'transcription',
+            cause,
+          }),
       });
       if (!transcript.trim()) {
         yield* diagnoseVoice('Non ho rilevato parole nel vocale. Puoi riprovare o scrivermi.');
@@ -94,12 +102,22 @@ export const capture = Effect.fn('capture')(function* (
     }
     if (routeText) {
       if (voice) yield* diary.checkVoiceAuthority(message);
-      const replyToIntent = yield* storage(() => routeText({ ...message, text }));
-      if (replyToIntent) {
-        if (!voice || (yield* diary.claimVoiceDiagnostic(message))) {
-          yield* Effect.tryPromise({ try: replyToIntent, catch: (cause) => new ReplyFailure({ cause }) });
+      const routed = yield* storage(() => routeText({ ...message, text }));
+      const decision =
+        typeof routed === 'function'
+          ? { action: 'reply' as const, send: routed }
+          : (routed ?? { action: 'save' as const });
+      switch (decision.action) {
+        case 'save':
+          break;
+        case 'skip':
+        case 'reply': {
+          const claimed = !voice || (yield* diary.claimVoiceDiagnostic(message));
+          if (claimed && decision.action === 'reply') {
+            yield* Effect.tryPromise({ try: decision.send, catch: (cause) => new ReplyFailure({ cause }) });
+          }
+          return;
         }
-        return;
       }
     }
   }

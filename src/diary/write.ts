@@ -1,14 +1,16 @@
 import { createDailyNoteStore } from '../daily/note/store.ts';
 
+export type DiarySourceWrite = {
+  statement: D1PreparedStatement;
+  day?: { ownerId: string; localDay: string };
+};
+
 /** Keeps changes()-dependent invalidation adjacent to its source write in one transaction. */
 export function writeDiaryBatch(
   db: Pick<D1Database, 'prepare' | 'batch'>,
   input: {
     before?: D1PreparedStatement[];
-    sourceWrite?: {
-      statement: D1PreparedStatement;
-      day?: { ownerId: string; localDay: string };
-    };
+    sourceWrite?: DiarySourceWrite;
     after?: D1PreparedStatement[];
   },
 ) {

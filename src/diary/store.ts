@@ -1,8 +1,8 @@
 import { Context, Effect, Layer, Schema } from 'effect';
 import type { ExecutionTrace } from '../execution-log.ts';
-import { voiceWriteGuard, type VoiceFence } from '../voice/fence.ts';
+import { voiceWriteGuard, createVoiceCaptureFence, type VoiceFence } from '../voice/fence.ts';
 import type { Channel, DiaryMessage, MessageKey, Receipt } from './message.ts';
-import { writeDiaryBatch } from './write.ts';
+import { writeDiaryBatch, type DiarySourceWrite } from './write.ts';
 
 export class StorageFailure extends Schema.TaggedError<StorageFailure>()('StorageFailure', {
   cause: Schema.Defect(),
@@ -38,10 +38,7 @@ export function cloudflareDiary(
   voice?: VoiceFence,
   trace?: ExecutionTrace,
 ) {
-  const voiceAuthority = (now: number, candidate: { channel: Channel; id: string; userId: string }) => {
-    const guard = voiceWriteGuard(voice, now, candidate);
-    return db.prepare(`SELECT 1 WHERE 1=1${guard.sql}`).bind(...guard.values);
-  };
+  const fence = createVoiceCaptureFence(db, voice);
   return Layer.succeed(DiaryStorage, {
     owner: (channel) =>
       storage(() =>
@@ -75,49 +72,16 @@ export function cloudflareDiary(
       }),
     checkVoiceAuthority: (message) =>
       storage(async () => {
-        if (voice && !(await voiceAuthority(Date.now(), message).first()))
+        if (voice && !(await fence.authority(Date.now(), message).first()))
           throw new Error('Voice authority unavailable');
       }),
-    claimVoiceDiagnostic: ({ channel, id, userId }) =>
-      storage(async () => {
-        if (!voice) return true;
-        const now = Date.now();
-        const candidate = { channel, id, userId };
-        const guard = voiceWriteGuard(voice, now, candidate);
-        const claim =
-          voice.leaseToken === undefined
-            ? db
-                .prepare(`INSERT INTO voice_deferred_jobs
-              (owner_id,message_id,job_json,status,next_attempt_at,expires_at,lease_token,lease_until,created_at)
-              SELECT ?,?,NULL,'done',?,?,NULL,NULL,? WHERE 1=1${guard.sql}
-                AND NOT EXISTS (SELECT 1 FROM diary WHERE channel='telegram' AND message_id=? AND owner=?)
-              ON CONFLICT(owner_id,message_id) DO NOTHING`)
-                .bind(voice.ownerId, voice.messageId, now, now, now, ...guard.values, id, userId)
-            : db
-                .prepare(`UPDATE voice_deferred_jobs SET status='done',job_json=NULL,lease_token=NULL,lease_until=NULL
-              WHERE owner_id=? AND message_id=? AND status='pending' AND lease_token=? AND lease_until>? AND expires_at>?${guard.sql}
-                AND NOT EXISTS (SELECT 1 FROM diary WHERE channel='telegram' AND message_id=? AND owner=?)`)
-                .bind(
-                  voice.ownerId,
-                  voice.messageId,
-                  voice.leaseToken,
-                  now,
-                  now,
-                  ...guard.values,
-                  id,
-                  userId,
-                );
-        const result = await claim.run();
-        return Boolean(result.meta.changes);
-      }),
+    claimVoiceDiagnostic: (message) => storage(() => fence.claimDiagnostic(message, Date.now())),
     saveAndClaimReceipt: (message, text) =>
       storage(async () => {
         const { channel, id, userId, sentAt, localDay } = message;
         const now = Date.now();
-        const writes = voice ? [voiceAuthority(now, message)] : [];
-        let sourceWrite:
-          | { statement: D1PreparedStatement; day?: { ownerId: string; localDay: string } }
-          | undefined;
+        const writes = voice ? [fence.authority(now, message)] : [];
+        let sourceWrite: DiarySourceWrite | undefined;
         if (text !== undefined) {
           const guard = voiceWriteGuard(voice, now, message);
           const entry = db

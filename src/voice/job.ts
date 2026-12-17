@@ -1,32 +1,50 @@
+import { Option, Schema } from 'effect';
 import { isCalendarDay } from '../calendar.ts';
 import { cancelBody, readProviderBody } from '../provider-body.ts';
 
-export type VoiceJob = {
-  executionId?: string;
-  messageId: string;
-  threadId: string;
-  userId: string;
-  fileId: string;
-  fileSize?: number;
-  caption: string;
-  sentAt: number;
-  localDay: string;
-};
-
-const MAX_AUDIO_BYTES = 1024 * 1024;
+export const maxAudioBytes = 1024 * 1024;
 const MAX_METADATA_BYTES = 64 * 1024;
 const TELEGRAM_TIMEOUT_MS = 10_000;
-const JOB_KEYS = new Set([
-  'executionId',
-  'messageId',
-  'threadId',
-  'userId',
-  'fileId',
-  'fileSize',
-  'caption',
-  'sentAt',
-  'localDay',
-]);
+
+const boundedString = (limit: number) =>
+  Schema.String.check(Schema.makeFilter((value) => value.length > 0 && value.length <= limit));
+const timestamp = Schema.Number.check(
+  Schema.makeFilter((value) => Number.isSafeInteger(value) && value >= 0),
+);
+const voiceJob = Schema.Struct({
+  executionId: Schema.optional(
+    Schema.String.check(
+      Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u),
+    ),
+  ),
+  messageId: boundedString(256),
+  threadId: boundedString(256),
+  userId: boundedString(256),
+  fileId: boundedString(512),
+  fileSize: Schema.optional(timestamp.check(Schema.makeFilter((value) => value <= maxAudioBytes))),
+  caption: Schema.String.check(Schema.makeFilter((value) => value.length <= 4096)),
+  sentAt: timestamp,
+  localDay: Schema.String.check(Schema.makeFilter(isCalendarDay)),
+});
+export type VoiceJob = typeof voiceJob.Type;
+const decodeJob = Schema.decodeUnknownOption(voiceJob, { onExcessProperty: 'error' });
+
+export class WorkersAIQuotaExhausted extends Error {
+  constructor() {
+    super('Workers AI daily free quota is exhausted');
+    this.name = 'WorkersAIQuotaExhausted';
+  }
+}
+
+export class VoiceFailure extends Schema.TaggedError<VoiceFailure>()('VoiceFailure', {
+  reason: Schema.Literals(['download', 'size', 'transcription', 'quota']),
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {}
+
+export class TerminalVoiceUnavailable extends Schema.TaggedError<TerminalVoiceUnavailable>()(
+  'TerminalVoiceUnavailable',
+  {},
+) {}
 
 export class TelegramVoiceUnavailable extends Error {
   constructor() {
@@ -35,47 +53,14 @@ export class TelegramVoiceUnavailable extends Error {
   }
 }
 
-function boundedString(value: unknown, maxLength: number): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= maxLength;
-}
-
 export function decodeVoiceJob(input: unknown): VoiceJob | undefined {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
-  const value = input as Record<string, unknown>;
-  if (Object.keys(value).some((key) => !JOB_KEYS.has(key))) return undefined;
-  if (
-    (value.executionId !== undefined &&
-      (typeof value.executionId !== 'string' ||
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(value.executionId))) ||
-    !boundedString(value.messageId, 256) ||
-    !boundedString(value.threadId, 256) ||
-    !boundedString(value.userId, 256) ||
-    !boundedString(value.fileId, 512) ||
-    typeof value.caption !== 'string' ||
-    value.caption.length > 4096 ||
-    typeof value.sentAt !== 'number' ||
-    !Number.isSafeInteger(value.sentAt) ||
-    value.sentAt < 0 ||
-    typeof value.localDay !== 'string' ||
-    !isCalendarDay(value.localDay) ||
-    (value.fileSize !== undefined &&
-      (typeof value.fileSize !== 'number' ||
-        !Number.isSafeInteger(value.fileSize) ||
-        value.fileSize < 0 ||
-        value.fileSize > MAX_AUDIO_BYTES))
-  ) {
-    return undefined;
-  }
+  const decoded = decodeJob(input);
+  if (Option.isNone(decoded)) return undefined;
+  const { executionId, fileSize, ...job } = decoded.value;
   return {
-    ...(value.executionId === undefined ? {} : { executionId: value.executionId }),
-    messageId: value.messageId,
-    threadId: value.threadId,
-    userId: value.userId,
-    fileId: value.fileId,
-    ...(value.fileSize === undefined ? {} : { fileSize: value.fileSize }),
-    caption: value.caption,
-    sentAt: value.sentAt,
-    localDay: value.localDay,
+    ...job,
+    ...(executionId === undefined ? {} : { executionId }),
+    ...(fileSize === undefined ? {} : { fileSize }),
   };
 }
 
@@ -177,7 +162,7 @@ export async function downloadTelegramVoice(
       (typeof file.file_size !== 'number' ||
         !Number.isSafeInteger(file.file_size) ||
         file.file_size < 0 ||
-        file.file_size > MAX_AUDIO_BYTES))
+        file.file_size > maxAudioBytes))
   ) {
     throw new Error('Invalid Telegram file metadata');
   }
@@ -191,7 +176,7 @@ export async function downloadTelegramVoice(
     cancelBody(fileResponse.body);
     throw new Error('Telegram file download failed');
   }
-  const bytes = await readBounded(fileResponse, MAX_AUDIO_BYTES, signal);
+  const bytes = await readBounded(fileResponse, maxAudioBytes, signal);
   if (!bytes.byteLength || (file.file_size !== undefined && bytes.byteLength !== file.file_size)) {
     throw new Error('Invalid Telegram file size');
   }

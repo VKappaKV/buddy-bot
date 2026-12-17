@@ -29,6 +29,15 @@ export function createVoiceDeferredStore(db: Pick<D1Database, 'prepare' | 'batch
     return (result?.meta?.changes ?? 0) > 0;
   }
   return {
+    async alreadySaved(ownerId: string, messageId: string): Promise<boolean> {
+      if (!validId(ownerId) || !validId(messageId)) return false;
+      return Boolean(
+        await db
+          .prepare("SELECT 1 FROM diary WHERE channel='telegram' AND message_id=? AND owner=?")
+          .bind(messageId, ownerId)
+          .first(),
+      );
+    },
     async getQuotaUntil(ownerId: string, now: number): Promise<number | null> {
       if (!validId(ownerId) || !validTime(now)) return null;
       const row = await db

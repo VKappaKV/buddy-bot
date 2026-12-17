@@ -1900,6 +1900,16 @@ describe('Chat SDK 4.45.0 su Cloudflare Workers locale', { concurrent: false, sh
         /Da fare[\s\S]*Chiamare il dentista[\s\S]*Completate[\s\S]*Rileggere la bozza[\s\S]*2026-12-10/u,
       );
       assert.equal((await entries()).length, 2);
+      for (let index = 0; index < 10; index += 1) {
+        await send(4300 + index, `/attivita aggiungi Attivita pagina ${index}`);
+      }
+      await send(4310, '/attivita');
+      assert.match(captured.at(-1)?.text ?? '', /Altre attivit.*\/attivita 2/u);
+      await send(4311, '/attivita 2');
+      const secondPage = captured.at(-1)?.text ?? '';
+      assert.match(secondPage, /^Pagina 2\nDa fare[\s\S]*Attivita pagina 9/u);
+      assert.equal(secondPage.includes('Attivita pagina 0'), false);
+      assert.equal((await entries()).length, 2, 'task page commands never become diary notes');
       await send(4116, offline);
       const traces = await executions(demo);
       const voice = traces.find((item) => item.input === 'voice' && item.intent === 'today');
