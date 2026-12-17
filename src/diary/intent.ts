@@ -1,5 +1,5 @@
 import { Option, Schema } from 'effect';
-import { isCalendarDay } from '../calendar.ts';
+import { dayMs, isCalendarDay } from '../calendar.ts';
 import { cancelBody, readProviderBody, withinProviderDeadline } from '../provider-body.ts';
 import { voiceWriteGuard, type VoiceFence } from '../voice/fence.ts';
 
@@ -51,7 +51,7 @@ export type DiaryIntentStore = {
 };
 
 const maxTextLength = 16_000;
-const clarifyWindow = 24 * 60 * 60 * 1000;
+const clarifyWindow = dayMs;
 const isChoice = (value: unknown): value is DiaryChoice => value === 'save' || value === 'today';
 
 /** Any classifier failure or malformed/oversized response is a clarification. */

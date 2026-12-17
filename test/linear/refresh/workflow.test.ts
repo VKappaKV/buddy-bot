@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { getLinearAccess } from '../../../src/linear/refresh.ts';
 import type { GrantCredentials, IntegrationGrant } from '../../../src/integration/grant-store.ts';
 
@@ -202,4 +202,38 @@ test('a late provider response cannot commit after its lease expires', async () 
   assert.deepEqual(await work, { status: 'retry' });
   assert.equal(f.grant()?.revision, 4);
   assert.equal(f.grant()?.credentials?.accessToken, 'old-access');
+});
+
+test('refresh deadline aborts a stalled provider and ignores a late successful rotation', async () => {
+  vi.useFakeTimers();
+  try {
+    const f = fixture();
+    let signal: AbortSignal | undefined;
+    let release!: (value: { accessToken: string; refreshToken: string; expiresInSeconds: number }) => void;
+    const pending = new Promise<{ accessToken: string; refreshToken: string; expiresInSeconds: number }>(
+      (resolve) => {
+        release = resolve;
+      },
+    );
+    const work = getLinearAccess({
+      ownerId: 'owner',
+      store: f.store,
+      now: () => now,
+      oauth: {
+        refresh: (_token, receivedSignal) => {
+          signal = receivedSignal;
+          return pending;
+        },
+      },
+    });
+    await vi.advanceTimersByTimeAsync(15_000);
+    assert.deepEqual(await work, { status: 'retry' });
+    assert.equal(signal?.aborted, true);
+    release({ accessToken: 'late-access', refreshToken: 'late-refresh', expiresInSeconds: 3600 });
+    await Promise.resolve();
+    assert.equal(f.grant()?.revision, 4);
+    assert.equal(f.grant()?.credentials?.refreshToken, 'old-refresh');
+  } finally {
+    vi.useRealTimers();
+  }
 });

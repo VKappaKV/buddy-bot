@@ -1,3 +1,4 @@
+import { timingSafeEqual } from '../crypto.ts';
 import { readUtf8Body } from '../provider-body.ts';
 import { executionsPath } from '../executions.ts';
 import { recentExecutions } from '../execution-log.ts';
@@ -46,7 +47,7 @@ export async function serveAiAdmin(
   const encoder = new TextEncoder();
   const provided = encoder.encode(request.headers.get('authorization') ?? '');
   const expected = encoder.encode('Basic ' + btoa('admin:' + password));
-  if (provided.length !== expected.length || !crypto.subtle.timingSafeEqual(provided, expected))
+  if (!timingSafeEqual(provided, expected))
     return new Response('Accedi come admin.', {
       status: 401,
       headers: { ...headers, 'WWW-Authenticate': 'Basic realm="Buddy AI", charset="UTF-8"' },
@@ -69,7 +70,8 @@ export async function serveAiAdmin(
     if (action === 'restore') {
       await saveAiRoute(db, use, null);
     } else {
-      if (form.has('provider') && form.get('provider') !== 'openrouter') return reply('Provider non valido.', 400);
+      if (form.has('provider') && form.get('provider') !== 'openrouter')
+        return reply('Provider non valido.', 400);
       if (action !== 'save' || !hasApiKey) return reply('OpenRouter non configurato.', 400);
       const route = parseRoute(
         form.get('model')?.trim() ?? '',

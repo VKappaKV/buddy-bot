@@ -1,3 +1,4 @@
+import { normalizeArea } from '../area.ts';
 import { isCalendarDay } from '../calendar.ts';
 import type { D1Database } from '@cloudflare/workers-types';
 
@@ -41,10 +42,6 @@ export type TaskStore = {
 };
 
 /** Durable, owner-scoped personal tasks. Callers pass dates in the user's local calendar. */
-function normalizeArea(area: string): string {
-  return area.trim().replace(/\s+/gu, ' ').toLocaleLowerCase('en-US');
-}
-
 export function createTaskStore(db: Pick<D1Database, 'prepare'>): TaskStore {
   return {
     async add(input) {
@@ -55,7 +52,7 @@ export function createTaskStore(db: Pick<D1Database, 'prepare'>): TaskStore {
         !input.title.trim() ||
         !input.createdAt.trim() ||
         (input.dueDate !== undefined && !isCalendarDay(input.dueDate)) ||
-        (input.area !== undefined && !normalizeArea(input.area))
+        (input.area !== undefined && !normalizeArea(input.area, 'en-US'))
       )
         return { status: 'invalid' };
       const write = await db
@@ -67,7 +64,7 @@ export function createTaskStore(db: Pick<D1Database, 'prepare'>): TaskStore {
           input.taskId,
           input.title.trim(),
           input.dueDate ?? null,
-          input.area === undefined ? null : normalizeArea(input.area),
+          input.area === undefined ? null : normalizeArea(input.area, 'en-US'),
           input.createdAt,
           input.commandId,
           input.ownerId,
@@ -129,7 +126,7 @@ export function createTaskStore(db: Pick<D1Database, 'prepare'>): TaskStore {
       if (!ownerId.trim() || !Number.isInteger(limit) || limit < 1 || !Number.isInteger(offset) || offset < 0)
         return [];
       const status = options.status ?? 'open';
-      const normalizedArea = options.area === undefined ? undefined : normalizeArea(options.area);
+      const normalizedArea = options.area === undefined ? undefined : normalizeArea(options.area, 'en-US');
       if (options.area !== undefined && !normalizedArea) return [];
       const areaWhere = normalizedArea === undefined ? '' : 'AND area=?';
       const due = options.due;

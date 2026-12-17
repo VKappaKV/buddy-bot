@@ -1,3 +1,4 @@
+import { sha256Hex } from '../crypto.ts';
 import {
   TelegramAdapter,
   type TelegramAdapterConfig,
@@ -26,7 +27,7 @@ export class BuddyTelegramAdapter extends TelegramAdapter {
     if (args[0] !== 'getMe' || !this.staticBotToken) return super.telegramFetch<TResult>(...args);
 
     const identity = new TextEncoder().encode(JSON.stringify([this.apiBaseUrl, this.staticBotToken]));
-    const key: string = Buffer.from(await crypto.subtle.digest('SHA-256', identity)).toString('hex');
+    const key = await sha256Hex(identity);
     if (profile && profile.key === key && Date.now() < profile.expiresAt) return profile.bot as TResult;
 
     const bot = await super.telegramFetch<TelegramUser>(...args);

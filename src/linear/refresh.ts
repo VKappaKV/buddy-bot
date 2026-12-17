@@ -1,4 +1,5 @@
 import type { GrantCredentials, IntegrationGrantStore } from '../integration/grant-store.ts';
+import { withinProviderDeadline } from '../provider-body.ts';
 import { LinearOAuthError } from './oauth.ts';
 
 const REFRESH_LEASE_MS = 30_000;
@@ -66,17 +67,10 @@ export async function getLinearAccess(input: {
   if (claim === 'busy' || claim === 'stale') return { status: 'retry' };
   if (claim === 'reauth') return { status: 'reauth' };
 
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const refresh = input.oauth.refresh(originalRefreshToken, controller.signal);
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        reject(new Error('Linear refresh timed out'));
-      }, REFRESH_TIMEOUT_MS);
-    });
-    const pair = await Promise.race([refresh, timeout]);
+    const pair = await withinProviderDeadline(REFRESH_TIMEOUT_MS, (signal) =>
+      input.oauth.refresh(originalRefreshToken, signal),
+    );
     if (
       !pair ||
       typeof pair.accessToken !== 'string' ||
@@ -117,7 +111,5 @@ export async function getLinearAccess(input: {
       }
     }
     return { status: 'retry' };
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
   }
 }

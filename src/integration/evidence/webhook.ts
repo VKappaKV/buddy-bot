@@ -1,3 +1,4 @@
+import { decodeSha256Hex, sha256Hex, timingSafeEqual } from '../../crypto.ts';
 import type { EvidenceEvent } from './model.ts';
 import { readProviderBody, withinProviderDeadline } from '../../provider-body.ts';
 
@@ -63,20 +64,6 @@ async function hmac(secret: string, bytes: Uint8Array): Promise<Uint8Array | nul
   }
 }
 
-function fromHex(value: string): Uint8Array | null {
-  if (!/^[0-9a-f]{64}$/i.test(value)) return null;
-  const out = new Uint8Array(value.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(value.slice(i * 2, i * 2 + 2), 16);
-  return out;
-}
-
-function equal(a: Uint8Array, b: Uint8Array): boolean {
-  let diff = a.length ^ b.length;
-  const n = Math.max(a.length, b.length);
-  for (let i = 0; i < n; i++) diff |= (a[i % (a.length || 1)] ?? 0) ^ (b[i % (b.length || 1)] ?? 0);
-  return diff === 0;
-}
-
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -130,8 +117,7 @@ async function linearChangeId(
       actor: { type: actor?.type ?? null, id: actor?.id ?? null },
       change: { updatedFrom: payload.updatedFrom ?? null, updatedTo: payload.updatedTo ?? null, data },
     };
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(stableJson(material)));
-    return `linear-webhook:${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+    return `linear-webhook:${await sha256Hex(stableJson(material))}`;
   } catch {
     return null;
   }
@@ -152,14 +138,14 @@ export async function decodeEvidenceWebhook(
   const github = provider === 'github';
   const signature = request.headers.get(github ? 'x-hub-signature-256' : 'linear-signature');
   if (!signature || (github && !signature.startsWith('sha256='))) return reject(401);
-  const provided = fromHex(github ? signature.slice(7) : signature);
+  const provided = decodeSha256Hex(github ? signature.slice(7) : signature);
   if (!provided) return reject(401);
   const bytes = await readBounded(request);
   if (bytes === 'timeout') return reject(408);
   if (bytes === 'oversize') return reject(413);
   if (!bytes) return reject(400);
   const expected = await hmac(secret, bytes);
-  if (!expected || !equal(provided, expected)) return reject(401);
+  if (!expected || !timingSafeEqual(provided, expected)) return reject(401);
 
   let payload: Record<string, unknown>;
   try {
