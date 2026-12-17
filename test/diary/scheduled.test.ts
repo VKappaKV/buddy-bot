@@ -35,6 +35,7 @@ describe('scheduled daily diary finalization with Miniflare D1', () => {
       '0018_daily_summarizer_gate.sql',
       '0020_daily_note_facts.sql',
       '0021_diary_intents.sql',
+      '0026_executions.sql',
     ]);
     await db
       .prepare('INSERT INTO test_owners (channel, user_id) VALUES (?, ?)')
