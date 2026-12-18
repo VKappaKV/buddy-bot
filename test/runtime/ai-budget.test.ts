@@ -6,6 +6,7 @@ import type { Env } from '../../src/runtime/env.ts';
 import { createDiaryIntentStore } from '../../src/diary/intent.ts';
 import { createDailySummarizerGate } from '../../src/daily/summarizer/gate.ts';
 import { createTelegramSummarizer } from '../../src/telegram/ai.ts';
+import { admitAi } from '../../src/ai/budget.ts';
 import { saveAiRoute } from '../../src/ai/routes.ts';
 import { recentExecutions } from '../../src/execution-log.ts';
 import type { VoiceJob } from '../../src/voice/job.ts';
@@ -19,6 +20,7 @@ describe('AI budget at the refactored worker boundaries', () => {
   let db: Awaited<ReturnType<Miniflare['getD1Database']>>;
   let env: Env;
   let replies: string[];
+  let recipients: string[];
   let jobs: VoiceJob[];
   let openRouter: ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -28,6 +30,7 @@ describe('AI budget at the refactored worker boundaries', () => {
     db = fixture.db;
     await db.batch((await d1MigrationStatements()).map((statement) => db.prepare(statement)));
     replies = [];
+    recipients = [];
     jobs = [];
     openRouter = vi.fn<typeof fetch>();
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -47,6 +50,7 @@ describe('AI budget at the refactored worker boundaries', () => {
       if (url.endsWith('/sendMessage')) {
         const body = JSON.parse(String(init?.body)) as { text: string; chat_id: string };
         replies.push(body.text);
+        recipients.push(body.chat_id);
         return Response.json({
           ok: true,
           result: {
@@ -209,6 +213,34 @@ describe('AI budget at the refactored worker boundaries', () => {
     expect(await env.DB.prepare('SELECT model,fallback_model,strategy FROM ai_routes').first()).toEqual(
       route,
     );
+    await worker.scheduled({ scheduledTime: Date.now() } as ScheduledController, env);
+    expect(replies.at(-1)).toMatch(/blocco automatico[\s\S]*OpenRouter[\s\S]*402/);
+    expect(recipients.at(-1)).toBe(owner);
+  });
+
+  it('sends one daily warning and one automatic stop to the paired private chat despite repeated ticks', async () => {
+    env.BUDDY_AI_LIMITS = '1/3/8';
+    await db.prepare("INSERT INTO test_owners(channel,user_id) VALUES ('telegram',?)").bind(owner).run();
+    delete env.TELEGRAM_USER;
+    const now = new Date();
+    const tick = () => worker.scheduled({ scheduledTime: now.getTime() } as ScheduledController, env);
+    const attempt = () => admitAi(env.DB, env, now);
+    expect(await attempt()).toBe(true);
+    await tick();
+    expect(replies).toHaveLength(0);
+    expect(await attempt()).toBe(true);
+    expect(await attempt()).toBe(true);
+    await Promise.all([tick(), tick()]);
+    expect(replies).toHaveLength(1);
+    expect(await attempt()).toBe(false);
+    expect(await attempt()).toBe(false);
+    await Promise.all([tick(), tick()]);
+    await tick();
+    expect(replies).toEqual([
+      expect.stringContaining('Uso AI sopra il previsto'),
+      expect.stringContaining('blocco automatico'),
+    ]);
+    expect(recipients).toEqual([owner, owner]);
   });
 
   it('admits summaries only after the gate and does not apply OpenRouter credit shutdown to a default service', async () => {

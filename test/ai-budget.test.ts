@@ -1,5 +1,13 @@
 import { expect, it, vi } from 'vitest';
-import { admitAi, aiBudgetStatus, aiPaused, parseAiBudget, resumeAi, stopAi } from '../src/ai/budget.ts';
+import {
+  admitAi,
+  aiBudgetStatus,
+  aiPaused,
+  dispatchAiBudgetAlert,
+  parseAiBudget,
+  resumeAi,
+  stopAi,
+} from '../src/ai/budget.ts';
 import { openRouterService } from '../src/ai/openrouter.ts';
 import { applyD1Migrations, createD1TestDatabase } from './d1-fixture.ts';
 
@@ -7,7 +15,7 @@ it('reserves attempts atomically, persists shutdown across UTC rollover, and ret
   const { db, miniflare } = await createD1TestDatabase('ai-budget');
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   try {
-    await applyD1Migrations(db, ['0027_ai_budget.sql']);
+    await applyD1Migrations(db, ['0027_ai_budget.sql', '0028_ai_budget_alerts.sql']);
     const env = { BUDDY_AI_LIMITS: '1/3/4' };
     const today = new Date('2026-12-17T23:59:59Z');
     const tomorrow = new Date('2026-12-18T00:00:00Z');
@@ -17,6 +25,14 @@ it('reserves attempts atomically, persists shutdown across UTC rollover, and ret
       'buddy.ai.above-expected',
       'buddy.ai.daily-limit',
     ]);
+    const send = vi.fn(async (_text: string) => {
+      throw new Error('Unconfirmed Telegram delivery');
+    });
+    await Promise.all([dispatchAiBudgetAlert(db, send), dispatchAiBudgetAlert(db, send)]);
+    await dispatchAiBudgetAlert(db, send);
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0]?.[0]).toMatch(/sopra il previsto[\s\S]*blocco automatico[\s\S]*giornaliero/);
+    expect(warn).toHaveBeenCalledWith({ event: 'buddy.ai.telegram-alert-unconfirmed' });
     expect(await admitAi(db, env, tomorrow)).toBe(false);
     expect(await aiPaused(db, env)).toBe(true);
     await resumeAi(db);
@@ -24,12 +40,17 @@ it('reserves attempts atomically, persists shutdown across UTC rollover, and ret
     expect(await admitAi(db, env, tomorrow)).toBe(true);
     expect(await admitAi(db, env, today)).toBe(false);
     expect(await aiBudgetStatus(db, env, tomorrow)).toMatch(/monthly-limit.*1\/3.*4\/4/);
+    const delivered = vi.fn(async (_text: string) => undefined);
+    await dispatchAiBudgetAlert(db, delivered);
+    expect(delivered.mock.calls[0]?.[0]).toContain('limite mensile');
 
     await resumeAi(db);
     const january = new Date('2027-01-01T00:00:00Z');
     expect(await admitAi(db, env, january)).toBe(true);
     await stopAi(db, 'manual');
     expect(await admitAi(db, env, january)).toBe(false);
+    await dispatchAiBudgetAlert(db, delivered);
+    expect(delivered).toHaveBeenCalledOnce();
     await resumeAi(db);
     expect(await admitAi(db, { ...env, BUDDY_AI_ENABLED: false }, january)).toBe(false);
     expect(await admitAi(db, env, january)).toBe(true);

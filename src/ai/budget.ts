@@ -1,7 +1,8 @@
 export type AiBudget = { expected: number; daily: number; monthly: number };
 export type AiBudgetEnv = { BUDDY_AI_ENABLED?: boolean | string; BUDDY_AI_LIMITS?: string };
 
-type StopReason = 'manual' | 'daily-limit' | 'monthly-limit' | 'provider-credit';
+type AutomaticStop = 'daily-limit' | 'monthly-limit' | 'provider-credit';
+type StopReason = 'manual' | AutomaticStop;
 type BudgetRow = {
   day: string;
   month: string;
@@ -53,6 +54,17 @@ export async function admitAi(db: D1Database, env: AiBudgetEnv, now = new Date()
         END AS reason FROM usage
       )
       UPDATE ai_budget SET
+        pending_warning = CASE
+          WHEN decision.reason IS NULL AND decision.used_day >= ?5 AND warned_day < MAX(day, ?1)
+            THEN decision.used_day + 1
+          ELSE pending_warning
+        END,
+        warned_day = CASE
+          WHEN decision.reason IS NULL AND decision.used_day >= ?5 AND warned_day < MAX(day, ?1)
+            THEN MAX(day, ?1)
+          ELSE warned_day
+        END,
+        pending_stop = COALESCE(pending_stop, decision.reason),
         day = MAX(day, ?1), month = MAX(month, ?2),
         day_attempts = decision.used_day + (decision.reason IS NULL),
         month_attempts = decision.used_month + (decision.reason IS NULL),
@@ -60,7 +72,7 @@ export async function admitAi(db: D1Database, env: AiBudgetEnv, now = new Date()
       FROM decision WHERE id = 1 AND stopped IS NULL
       RETURNING day_attempts, stopped
     `)
-      .bind(day, month, limits.daily, limits.monthly)
+      .bind(day, month, limits.daily, limits.monthly, limits.expected)
       .first<Pick<BudgetRow, 'day_attempts' | 'stopped'>>();
     if (!row) return false;
     if (row.stopped) {
@@ -77,7 +89,8 @@ export async function admitAi(db: D1Database, env: AiBudgetEnv, now = new Date()
 
 export async function stopAi(db: D1Database, reason: 'manual' | 'provider-credit') {
   const result = await db
-    .prepare('UPDATE ai_budget SET stopped = ? WHERE id = 1 AND stopped IS NULL')
+    .prepare(`UPDATE ai_budget SET stopped = ?1,
+      pending_stop = COALESCE(pending_stop, NULLIF(?1, 'manual')) WHERE id = 1 AND stopped IS NULL`)
     .bind(reason)
     .run();
   if (result.meta.changes) alert(reason);
@@ -94,6 +107,42 @@ export async function aiPaused(db: D1Database, env: AiBudgetEnv) {
     .prepare('SELECT stopped FROM ai_budget WHERE id = 1')
     .first<Pick<BudgetRow, 'stopped'>>();
   return !row || row.stopped !== null;
+}
+
+type PendingAlerts = {
+  warned_day: string;
+  pending_warning: number | null;
+  pending_stop: AutomaticStop | null;
+};
+
+const stopMessages: Record<AutomaticStop, string> = {
+  'daily-limit': 'Raggiunto il limite giornaliero.',
+  'monthly-limit': 'Raggiunto il limite mensile.',
+  'provider-credit': 'OpenRouter ha rifiutato una richiesta per limiti di credito o budget (402).',
+};
+
+export async function dispatchAiBudgetAlert(db: D1Database, send: (text: string) => Promise<unknown>) {
+  // Claim the pending snapshot before sending. Telegram offers no idempotency key for sendMessage.
+  const [snapshot] = await db.batch<PendingAlerts>([
+    db.prepare(`SELECT warned_day, pending_warning, pending_stop FROM ai_budget
+      WHERE id = 1 AND (pending_warning IS NOT NULL OR pending_stop IS NOT NULL)`),
+    db.prepare(`UPDATE ai_budget SET pending_warning = NULL, pending_stop = NULL
+      WHERE id = 1 AND (pending_warning IS NOT NULL OR pending_stop IS NOT NULL)`),
+  ]);
+  const pending = snapshot.results[0];
+  if (!pending) return;
+  const { pending_warning, warned_day, pending_stop } = pending;
+  const lines: string[] = [];
+  if (pending_warning !== null)
+    lines.push(
+      `Uso AI sopra il previsto. Soglia superata al tentativo ${pending_warning} del ${warned_day} (UTC).`,
+    );
+  if (pending_stop) lines.push(`È scattato il blocco automatico dell’AI. ${stopMessages[pending_stop]}`);
+  try {
+    await send([...lines, 'Usa /ai_budget per vedere lo stato attuale.'].join('\n\n'));
+  } catch {
+    console.warn({ event: 'buddy.ai.telegram-alert-unconfirmed' });
+  }
 }
 
 export async function aiBudgetStatus(db: D1Database, env: AiBudgetEnv, now = new Date()) {

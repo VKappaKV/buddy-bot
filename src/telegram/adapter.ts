@@ -52,6 +52,10 @@ export class BuddyTelegramAdapter extends TelegramAdapter {
       ctx ? { ...options, waitUntil: (task) => ctx.waitUntil(task) } : options,
     );
   }
+
+  sendAiBudgetAlert(ownerId: string, text: string) {
+    return this.telegramFetch('sendMessage', { chat_id: ownerId, text }, { timeoutMs: 10_000 });
+  }
 }
 
 export function telegramAdapter(env: Env, ctx?: ExecutionContext) {

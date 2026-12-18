@@ -71,6 +71,8 @@ Use `/ai_budget` in the paired Telegram chat to check the counters, `/ai_pausa` 
 
 Search Workers Logs for `buddy.ai.above-expected`, `buddy.ai.daily-limit`, `buddy.ai.monthly-limit`, `buddy.ai.provider-credit` and `buddy.ai.budget-unavailable`. For billing email, Cloudflare account budget alerts are informational. Cloudflare’s Workers and Durable Objects usage blocks cover supported compute operations. Workers AI, D1 and Queues have their own billing and quotas. Cloudflare AI Gateway Unified Billing can charge a negative balance to the payment method on file. [Cloudflare spending controls](https://developers.cloudflare.com/billing/manage/spend-management/) · [AI Gateway Unified Billing](https://developers.cloudflare.com/ai-gateway/features/unified-billing/)
 
+The pilot cron sends one warning per UTC day and an alert when an automatic stop occurs. It sends to the paired owner’s private Telegram chat and can combine events waiting in the same tick. If Telegram delivery is unconfirmed, check Workers Logs for `buddy.ai.telegram-alert-unconfirmed` and ask the bot for `/ai_budget`. [Pre-beta checks](docs/pilot-validation.md#controlli-prima-della-beta-privata)
+
 ### Admin terminal
 
 Run `pnpm admin:tui --demo` from an interactive terminal. For the demo tour, live credentials, resource IDs, and hosted pilot checks, see the [Buddy Admin TUI guide](docs/admin-tui.md).

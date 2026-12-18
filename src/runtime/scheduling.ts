@@ -1,3 +1,4 @@
+import { dispatchAiBudgetAlert } from '../ai/budget.ts';
 import { expireExecutions } from '../execution-log.ts';
 import { createDiaryIntentStore } from '../diary/intent.ts';
 import { runIntegrationEvidence } from '../integration/evidence/poll.ts';
@@ -38,9 +39,15 @@ export async function handleScheduled(
     throw new Error(scheduledFailure);
   }
   const now = new Date();
+  const sendBudgetAlert =
+    env.BUDDY_AI_LIMITS !== undefined &&
+    (env.TELEGRAM_BOT_TOKEN || env.TELEGRAM_TOKEN) &&
+    env.TELEGRAM_WEBHOOK_SECRET;
   let outcomes: PromiseSettledResult<unknown>[];
   try {
     outcomes = await Promise.allSettled([
+      sendBudgetAlert &&
+        dispatchAiBudgetAlert(env.DB, (text) => telegramAdapter(env).sendAiBudgetAlert(ownerId, text)),
       dispatchReminders({
         store: createReminderStore(env.DB),
         ownerId,
