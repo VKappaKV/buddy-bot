@@ -32,6 +32,8 @@ Nella bozza **F5** cambia strategia, **F6** apre la verifica e **Invio** conferm
 
 ## Leggere una traccia
 
+Da 78 colonne e 26 righe, la scheda **5** mostra in basso le tre fasi più lunghe della traccia selezionata. Le barre nel riquadro confrontano ogni fase con la durata della traccia. Nell’elenco, quando c’è spazio, le barre confrontano invece ogni esecuzione con la più lunga fra quelle caricate. **↑/↓** aggiorna l’anteprima. **Invio** apre tutte le fasi anche sui terminali compatti.
+
 La scheda **5** interroga `GET /admin/executions` ogni 10 secondi con le stesse credenziali del Control plane. Mostra fino a 50 esecuzioni degli ultimi sette giorni, dalle più recenti. Gli orari seguono il fuso del terminale. Il dettaglio aperto resta visibile anche se arrivano nuove righe.
 
 La durata totale misura il lavoro dal gestore del messaggio o dal tentativo del consumer fino al suo esito. Le barre mostrano il tempo di ogni fase rispetto al totale. Il tempo residuo include i controlli e le operazioni tra le fasi. Per i vocali in coda, **Origine** identifica la traccia di accodamento. Ogni riprova ha una traccia propria e la durata esclude l’attesa in coda.

@@ -24,7 +24,6 @@ async function main() {
   if (values['env-file'] && !values.demo) process.loadEnvFile(values['env-file']);
   const demo = values.demo === true;
   const api = demo ? demoApi() : createAdminApi(process.env);
-  const view = createAdminView(api, () => app.stop(), demo);
   const windowsTerminal = process.platform === 'win32' && Boolean(process.env.WT_SESSION);
   // tui uses TERM separately to select plain output, even with an explicit color depth.
   if ((windowsTerminal || values.color) && process.env.TERM?.toLowerCase() === 'dumb')
@@ -34,6 +33,7 @@ async function main() {
     : colorDepthOf(
         windowsTerminal && !process.env.COLORTERM ? { ...process.env, COLORTERM: 'truecolor' } : process.env,
       );
+  const view = createAdminView(api, () => app.stop(), demo, colors === 'none' || colors === '16');
   const app = runApp({ ...view.options, colors });
   view.start(app.frame);
   try {

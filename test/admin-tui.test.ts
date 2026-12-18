@@ -11,6 +11,54 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it('keeps state labels and the selected tab readable without color at the minimum size', async () => {
+  const view = createAdminView(demoApi(), () => undefined, true, true);
+  const app = createTestApp({ ...view.options, columns: 54, rows: 22 });
+  try {
+    await view.load(app.frame);
+    app.settle();
+    expect(app.screen().join('\n')).toContain('4/4 fonti disponibili');
+    expect(app.screen().slice(0, 4).join('')).not.toContain('▀');
+    expect(app.screen()[4]).toContain('▸1 Infra');
+    expect(app.screen()[19]).toContain('╯');
+    app.press('5');
+    await vi.waitFor(() => {
+      app.settle();
+      expect(app.screen().join('\n')).toContain('× Errore');
+    });
+    expect(app.screen()[4]).toContain('▸5 Esec.');
+    expect(app.screen()[21]).toContain('Esc');
+  } finally {
+    view.stop();
+  }
+});
+
+it('updates the slowest phases on selection and keeps the selected run on resize', async () => {
+  const view = createAdminView(demoApi(), () => undefined, true);
+  const app = createTestApp({ ...view.options, columns: 96, rows: 27 });
+  const screen = () => {
+    app.settle();
+    return app.screen().join('\n');
+  };
+  try {
+    app.press('5');
+    await vi.waitFor(() => expect(screen()).toContain('Fasi più lunghe'));
+    expect(screen()).toMatch(/Trascrizione.*520 ms[\s\S]*Decisione.*268 ms/u);
+    app.press('down');
+    expect(screen()).toContain('Accodamento');
+    expect(screen()).not.toContain('Trascrizione');
+    app.resize(78, 26);
+    expect(screen()).toContain('◷ In coda');
+    expect(screen()).toContain('× Errore');
+    app.resize(54, 22);
+    expect(screen()).not.toContain('Fasi più lunghe');
+    app.press('enter');
+    expect(screen()).toContain('Traccia 2d3e4f5a');
+  } finally {
+    view.stop();
+  }
+});
+
 it('keeps only known signals in the local preview, including negation', () => {
   expect(decisionSignals('NON salvare il numero di Sara +39 333 1234567')).toEqual([
     'NEGA',

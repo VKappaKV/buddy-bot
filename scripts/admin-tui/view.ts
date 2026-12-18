@@ -1,21 +1,29 @@
+import { Input, paint, truncate, widthOf, type AppOptions, type Frame } from 'tui';
 import {
-  defaultTheme,
-  drawBox,
-  Input,
-  paint,
-  text,
-  truncate,
-  widthOf,
-  type AppOptions,
-  type Frame,
-} from 'tui';
+  accent,
+  apricot,
+  box,
+  display,
+  ground,
+  header,
+  ink,
+  lilac,
+  line,
+  panelText,
+  put,
+  rule,
+  shortcuts,
+  sky,
+  surface,
+  theme,
+  type Area,
+  type Style,
+} from './appearance.ts';
 import { aiStrategies, aiUses, parseRoute, type AiAdminState, type AiUse } from '../../src/ai/routes.ts';
 import { decisionExamples, decisionSignals } from './decision-preview.ts';
 import type { AdminApi, CatalogModel, DailyUsage, Infra, ModelUsage, Usage, WindowDays } from './api.ts';
 import type { Execution } from '../../src/executions.ts';
 
-const tabs = ['Infrastruttura', 'Uso modelli', 'Pipeline AI', 'Catalogo', 'Esecuzioni'];
-const shortTabs = ['Infra', 'Uso', 'AI', 'Catalogo', 'Esec.'];
 const uses = Object.keys(aiUses) as AiUse[];
 const strategies = Object.keys(aiStrategies) as (keyof typeof aiStrategies)[];
 const periods = [1, 7, 30] as const;
@@ -40,58 +48,21 @@ const outcomes = {
   skipped: 'Saltata',
 };
 const inputs = { text: 'Testo', voice: 'Vocale', command: 'Comando', summary: 'Sintesi' };
+const states = {
+  ok: ['✓', theme.success],
+  error: ['×', theme.destructive],
+  queued: ['◷', sky],
+  retry: ['↻', apricot],
+  deferred: ['◇', lilac],
+  skipped: ['–', theme.muted],
+} as const;
+const series = [sky, accent, lilac, apricot, theme.success];
 const periodLabel = (days: WindowDays) => (days === 1 ? 'Ieri UTC' : `Ultimi ${days} giorni completi UTC`);
-const display = (value: string) => value.replace(/\p{Cc}|\p{Cf}/gu, ' ');
 
 type Draft = { model: string; fallback: string; strategy: keyof typeof aiStrategies };
 
 function draftRoute(draft: Draft) {
   return parseRoute(draft.model.trim(), draft.fallback.trim(), draft.strategy);
-}
-type Area = Frame['rect'];
-type Style = Parameters<Frame['styles']['style']>[0];
-
-const ground = '#171719';
-const surface = '#131217';
-const ink: Style = { fg: '#f5f2f6', bg: ground };
-const border: Style = { fg: '#58515d', bg: ground };
-const accent: Style = { fg: '#ff91ca', bg: ground, bold: true };
-const theme = {
-  ...defaultTheme,
-  primary: accent,
-  heading: { ...ink, bold: true },
-  muted: { fg: '#aba3b1', bg: ground },
-  border,
-  highlight: { ...ink, bg: '#302535', bold: true },
-  selected: accent,
-  destructive: { fg: '#ff8496', bg: ground },
-  success: { fg: '#8bddb6', bg: ground },
-} satisfies NonNullable<AppOptions['theme']>;
-
-function put(frame: Frame, x: number, y: number, width: number, value: string, style: Style = ink) {
-  if (y >= 0 && y < frame.rect.rows && width > 0) text(frame, x, y, truncate(display(value), width), style);
-}
-
-function line(frame: Frame, y: number, value: string, style: Style = ink) {
-  put(frame, 2, y, frame.rect.columns - 4, value, style);
-}
-
-function panelText(frame: Frame, x: number, y: number, width: number, value: string, style: Style = ink) {
-  put(frame, x, y, width, value, { ...style, bg: style.bg === theme.highlight.bg ? style.bg : surface });
-}
-
-function box(frame: Frame, area: Area, title: string, selected = false) {
-  paint(frame, area, { bg: surface });
-  return drawBox(frame.cells, area, {
-    border: 'rounded',
-    style: frame.styles.style(selected ? accent : border),
-    title: truncate(display(title), area.columns - 4),
-    titleStyle: frame.styles.style(frame.theme.heading),
-  });
-}
-
-function rule(frame: Frame, x: number, y: number, width: number, style: Style = border) {
-  put(frame, x, y, width, '─'.repeat(width), style);
 }
 
 function bar(value: number, max: number, width: number) {
@@ -106,39 +77,43 @@ function dailyChart(
   label: string,
   values: number[],
   format: (n: number) => string,
+  tone: Style,
 ) {
   const max = Math.max(0, ...values);
   const { x, y, columns, rows } = area;
-  put(frame, x, y, columns, `${label}  ·  0–${format(max)}`, frame.theme.heading);
-  const pitch = Math.floor(columns / values.length);
-  const barWidth = values.length === 1 ? 3 : Math.min(5, Math.max(1, pitch - 1));
-  const plotWidth = (values.length - 1) * pitch + barWidth;
-  rule(frame, x, y + rows, plotWidth);
+  put(frame, x, y, columns, `${label}  ·  0–${format(max)}`, tone);
+  const pitch = columns / values.length;
+  const barWidth = values.length === 1 ? 3 : Math.min(6, Math.max(1, Math.floor(pitch) - 1));
+  for (let row = 1; row <= rows; row++)
+    put(frame, x, y + row, columns, '·'.repeat(columns), frame.theme.border);
   for (const [index, value] of values.entries()) {
     const height = max > 0 ? Math.ceil((value / max) * rows * 8) : 0;
+    const left = Math.floor(index * pitch + (pitch - barWidth) / 2);
     for (let row = 0; row < rows && row * 8 < height; row++) {
       const mark = ' ▁▂▃▄▅▆▇█'[Math.min(8, height - row * 8)];
-      put(frame, x + index * pitch, y + rows - row, barWidth, mark.repeat(barWidth), accent);
+      put(frame, x + left, y + rows - row, barWidth, mark.repeat(barWidth), tone);
     }
   }
 }
 
 function table(frame: Frame, y: number, cols: [string, number][], rows: string[][]) {
-  const draw = (values: string[], row: number, style: Style) => {
+  const draw = (values: string[], row: number) => {
+    const bg = row === y || (row - y) % 2 ? ground : surface;
+    if (bg === surface) paint(frame, { x: 2, y: row, columns: frame.rect.columns - 4, rows: 1 }, { bg });
     let x = 2;
     for (const [index, [, width]] of cols.entries()) {
       const value = truncate(display(values[index] ?? ''), width - 1);
-      put(frame, x + (index ? width - 1 - widthOf(value) : 0), row, width - 1, value, style);
+      const color = row === y ? frame.theme.muted : index === 0 ? ink : series[(index - 1) % series.length];
+      put(frame, x + (index ? width - 1 - widthOf(value) : 0), row, width - 1, value, { ...color, bg });
       x += width;
     }
   };
   draw(
     cols.map(([label]) => label),
     y,
-    frame.theme.muted,
   );
   rule(frame, 2, y + 1, frame.rect.columns - 4);
-  rows.forEach((row, i) => draw(row, y + i + 2, ink));
+  rows.forEach((row, i) => draw(row, y + i + 2));
 }
 
 function modelTotals(rows: ModelUsage[]) {
@@ -152,7 +127,7 @@ function modelTotals(rows: ModelUsage[]) {
   );
 }
 
-export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) {
+export function createAdminView(api: AdminApi, quit: () => void, demo: boolean, plain = false) {
   let tab = 0;
   let offset = 0;
   let pageSize = 1;
@@ -327,77 +302,106 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
     if (!infra) return line(frame, 8, 'Caricamento delle metriche Cloudflare…', frame.theme.muted);
     const wide = frame.rect.columns >= 78;
     const width = frame.rect.columns - 4;
-    const gap = 4;
-    const half = Math.floor((width - gap) / 2);
-    const queues = infra.slice(2).flatMap(([, result]) => ('value' in result ? [result.value.metrics] : []));
-    const backlogMax = Math.max(0, ...queues.map((metrics) => metrics[0][1]));
-    const queueLabelWidth = widthOf(`Messaggi ${number.format(backlogMax)}`);
-    const queueBytesWidth = Math.max(
-      0,
-      ...queues.map((metrics) => widthOf(`${number.format(metrics[1][1])} B`)),
+    const available = infra.filter(([, entry]) => 'value' in entry).length;
+    const count = `${available}/${infra.length} fonti disponibili`;
+    put(
+      frame,
+      width + 2 - widthOf(count),
+      6,
+      widthOf(count),
+      count,
+      available === infra.length ? theme.success : apricot,
     );
-    const queueBarWidth = (wide ? half : width) - 8 - queueLabelWidth - queueBytesWidth;
+    const half = Math.floor((width - 2) / 2);
+    const queues = infra.slice(2).flatMap(([, entry]) => ('value' in entry ? [entry.value.metrics] : []));
+    const backlogMax = Math.max(0, ...queues.map((metrics) => metrics[0][1]));
+    const labelSize = widthOf('Messaggi ' + number.format(backlogMax));
+    const bytesSize = Math.max(0, ...queues.map((metrics) => widthOf(number.format(metrics[1][1]) + ' B')));
+    const tones = [apricot, sky, lilac, accent];
+    const icons = ['✦', '▤', '♫', '!'];
+    const spacious = wide && frame.rect.rows >= 26;
     let compactY = 7;
     for (const [index, [name, result]] of infra.entries()) {
       const scope = index === 0 ? 'Ultime 24 ore' : index === 1 ? 'Oggi UTC' : 'Backlog attuale';
       const metrics = 'value' in result ? result.value.metrics : [];
-      const height = wide ? 5 : 2 + Math.max(1, Math.ceil(metrics.length / 2));
-      const right = index % 2 === 1;
+      const height = wide ? (spacious ? 7 : 5) : 2 + Math.max(1, Math.ceil(metrics.length / 2));
+      const right = wide && index % 2 === 1;
       const area = {
-        x: wide && right ? half + gap + 2 : 2,
-        y: wide ? 8 + Math.floor(index / 2) * 6 : compactY,
-        columns: !wide ? width : right ? width - half - gap : half,
+        x: right ? half + 4 : 2,
+        y: wide ? 8 + Math.floor(index / 2) * (height + 1) : compactY,
+        columns: !wide ? width : right ? width - half - 2 : half,
         rows: height,
       };
       compactY += height + (frame.rect.rows >= 26 ? 1 : 0);
-      const inner = box(frame, area, `${name}  ·  ${scope}`);
-      const itemX = inner.x + 1;
-      const itemWidth = inner.columns - 2;
-      const itemY = inner.y + (wide ? 1 : 0);
+      const tone = 'error' in result ? theme.destructive : tones[index];
+      const inner = box(frame, area, icons[index] + ' ' + name, false, tone);
+      const x = inner.x + 1;
+      const w = inner.columns - 2;
+      const y = inner.y + (spacious ? 1 : 0);
+      panelText(
+        frame,
+        x + w - widthOf(scope) - 1,
+        area.y,
+        widthOf(scope) + 2,
+        ' ' + scope + ' ',
+        frame.theme.muted,
+      );
       if ('error' in result) {
-        panelText(frame, itemX, itemY, itemWidth, result.error, frame.theme.destructive);
+        panelText(frame, x, y, w, result.error, frame.theme.destructive);
         continue;
       }
-      if (wide && index === 0)
-        panelText(frame, itemX, inner.y, itemWidth, result.value.title, frame.theme.muted);
-      if (index >= 2 && metrics.length === 2 && queueBarWidth >= 3) {
+      if (index >= 2 && metrics.length === 2) {
         const messages = metrics[0][1];
-        const label = `Messaggi ${number.format(messages)}`;
-        const bytes = `${number.format(metrics[1][1])} B`;
-        const barX = itemX + queueLabelWidth + 2;
-        const bytesX = itemX + itemWidth - widthOf(bytes);
-        const style = index === 3 && messages > 0 ? frame.theme.destructive : accent;
-        panelText(frame, itemX, itemY, itemWidth, label, style);
-        panelText(frame, barX, itemY, queueBarWidth, '─'.repeat(queueBarWidth), frame.theme.muted);
-        panelText(frame, barX, itemY, queueBarWidth, bar(messages, backlogMax, queueBarWidth), style);
-        panelText(frame, bytesX, itemY, widthOf(bytes), bytes, frame.theme.muted);
+        const label = 'Messaggi ' + number.format(messages);
+        const bytes = number.format(metrics[1][1]) + ' B';
+        const style = index === 3 && messages > 0 ? theme.destructive : tone;
+        const barX = wide ? x : x + labelSize + 2;
+        const barWidth = wide ? w : w - labelSize - bytesSize - 4;
+        const barY = y + (wide ? 1 : 0);
+        panelText(frame, x, y, w - widthOf(bytes) - 1, label, style);
+        panelText(frame, x + w - widthOf(bytes), y, widthOf(bytes), bytes, frame.theme.muted);
+        if (barWidth > 0) {
+          panelText(frame, barX, barY, barWidth, '░'.repeat(barWidth), frame.theme.border);
+          panelText(frame, barX, barY, barWidth, bar(messages, backlogMax, barWidth), style);
+        }
         if (wide)
           panelText(
             frame,
-            itemX,
-            itemY + 1,
-            itemWidth,
+            x,
+            y + 2,
+            w,
             `Scala comune 0–${number.format(backlogMax)} messaggi`,
             frame.theme.muted,
           );
         continue;
       }
-      const cellWidth = Math.floor(itemWidth / 2);
+      if (wide && index === 0) panelText(frame, x, y, w, result.value.title, tone);
+      const cellWidth = Math.floor(w / 2);
       metrics.forEach(([label, amount], metric) => {
-        const x = itemX + (metric % 2) * cellWidth;
+        const left = x + (metric % 2) * cellWidth;
+        const top = y + Math.floor(metric / 2) + (wide && index === 0 ? 1 : 0);
         const value = number.format(amount);
-        const errorCount = amount > 0 && (label === 'Errori' || (index === 3 && label === 'Messaggi'));
-        const style = errorCount ? frame.theme.destructive : frame.theme.heading;
-        const width = cellWidth - 1;
-        if (widthOf(label) + widthOf(value) + 1 <= width) {
-          panelText(frame, x, itemY + Math.floor(metric / 2), width, `${label} ${value}`, style);
-        } else {
-          const labelWidth = Math.max(1, width - widthOf(value) - 1);
-          const y = itemY + Math.floor(metric / 2);
-          panelText(frame, x, y, labelWidth, label, frame.theme.muted);
-          panelText(frame, x + labelWidth + 1, y, width - labelWidth - 1, value, style);
-        }
+        const style = amount > 0 && label === 'Errori' ? theme.destructive : frame.theme.heading;
+        const short =
+          index === 1 && cellWidth < 20
+            ? ['Query lett.', 'Query scr.', 'Righe lette', 'Righe scr.'][metric]
+            : label;
+        const labelWidth = Math.min(widthOf(short), Math.max(1, cellWidth - widthOf(value) - 2));
+        panelText(frame, left, top, labelWidth, short, frame.theme.muted);
+        panelText(frame, left + labelWidth + 1, top, cellWidth - labelWidth - 1, value, style);
       });
+      if (wide && metrics.length >= 2) {
+        const first = metrics[0][1];
+        const second = metrics[1][1];
+        const total = index === 0 ? first : first + second;
+        if (total > 0) {
+          const label =
+            (index === 0 ? 'Tasso di errore ' : 'Query in lettura ') +
+            number.format(((index === 0 ? second : first) * 100) / total) +
+            '%';
+          panelText(frame, x, y + 2, w, label, index === 0 && second > 0 ? apricot : tone);
+        }
+      }
     }
   }
 
@@ -407,13 +411,16 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
     const chartWidth = sideBySide ? Math.floor((columns - 5) / 2) : columns;
     const gap = frame.rect.rows >= 24 ? 1 : 0;
     const breakdownGap = frame.rect.rows >= 26 ? 1 : 0;
-    const shareY = 16 + gap + breakdownGap;
+    const extra = sideBySide ? Math.min(3, Math.max(0, frame.rect.rows - 28)) : 0;
+    const shareY = 16 + gap + breakdownGap + extra;
+    const rowsPerChart = sideBySide ? 3 + extra : 1;
     dailyChart(
       frame,
-      { x: 2, y: 11 + gap, columns: chartWidth, rows: sideBySide ? 3 : 1 },
+      { x: 2, y: 11 + gap, columns: chartWidth, rows: rowsPerChart },
       'Richieste / giorno',
       daily.map((day) => day.requests),
       number.format,
+      sky,
     );
     dailyChart(
       frame,
@@ -421,16 +428,17 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
         x: sideBySide ? chartWidth + 7 : 2,
         y: (sideBySide ? 11 : 13) + gap,
         columns: chartWidth,
-        rows: sideBySide ? 3 : 1,
+        rows: rowsPerChart,
       },
       'Crediti / giorno',
       daily.map((day) => day.credits),
       usd.format,
+      accent,
     );
     const first = daily[0].date;
     const last = daily[daily.length - 1].date;
     const range = first === last ? first : `${first} → ${last}`;
-    line(frame, 15 + gap, `${range} UTC  ·  1 barra/giorno`, frame.theme.muted);
+    line(frame, 15 + gap + extra, `${range} UTC  ·  1 barra/giorno`, frame.theme.muted);
     if (totalCredits === 0)
       return line(frame, shareY + 1, 'Nessun credito consumato nel periodo.', frame.theme.muted);
     const count = Math.min(rows.length, frame.rect.rows - shareY - 4);
@@ -440,15 +448,16 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
     for (const [index, row] of rows.slice(0, count).entries()) {
       const y = shareY + 1 + index;
       put(frame, 2, y, labelWidth - 2, row.model);
-      rule(frame, labelWidth + 2, y, barWidth);
-      put(frame, labelWidth + 2, y, barWidth, bar(row.credits, totalCredits, barWidth), accent);
+      const tone = series[index % series.length];
+      put(frame, labelWidth + 2, y, barWidth, '░'.repeat(barWidth), frame.theme.border);
+      put(frame, labelWidth + 2, y, barWidth, bar(row.credits, totalCredits, barWidth), tone);
       put(
         frame,
         labelWidth + barWidth + 4,
         y,
         12,
         `${number.format((row.credits / totalCredits) * 100)}%`,
-        frame.theme.muted,
+        tone,
       );
     }
   }
@@ -479,13 +488,13 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
     const span = Math.floor((summary.columns - 2) / 3);
     const figures = [
       ['Richieste', number.format(totals.requests)],
-      ['Crediti periodo', usd.format(totals.credits)],
+      [span < 16 ? 'Crediti' : 'Crediti periodo', usd.format(totals.credits)],
       ['BYOK', usd.format(totals.byok)],
     ];
     figures.forEach(([label, value], index) => {
       const x = summary.x + 1 + index * span;
       panelText(frame, x, summary.y, span - 1, label, frame.theme.muted);
-      panelText(frame, x, summary.y + 1, span - 1, value, frame.theme.heading);
+      panelText(frame, x, summary.y + 1, span - 1, value, series[index]);
     });
     if (!rows.length) return line(frame, 14, 'Nessuna attività per il periodo.', frame.theme.muted);
     if (!showModelTable) return modelCharts(frame, daily, rows, totals.credits);
@@ -549,7 +558,13 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
     );
     if (!catalog)
       return line(frame, 8, busy ? 'Caricamento…' : 'Catalogo non disponibile.', frame.theme.muted);
-    const search = box(frame, { x: 2, y: 8, rows: 3, columns: frame.rect.columns - 4 }, 'Ricerca', searching);
+    const search = box(
+      frame,
+      { x: 2, y: 8, rows: 3, columns: frame.rect.columns - 4 },
+      'Ricerca',
+      searching,
+      apricot,
+    );
     if (searching) {
       Input.Root(
         frame,
@@ -570,7 +585,7 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
         (input) => Input.Field(input, { ...search, x: search.x + 1, columns: search.columns - 2 }),
       );
     } else {
-      put(
+      panelText(
         frame,
         search.x + 1,
         search.y,
@@ -593,15 +608,11 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
         const selected = index + offset === catalogIndex;
         const prices = rate(model.input) + ' / ' + rate(model.output);
         const width = frame.rect.columns - widthOf(prices) - 7;
-        put(
-          frame,
-          2,
-          header + 2 + index,
-          width,
-          (selected ? '▸ ' : '  ') + model.id,
-          selected ? frame.theme.highlight : ink,
-        );
-        put(frame, width + 5, header + 2 + index, widthOf(prices), prices, frame.theme.muted);
+        const y = header + 2 + index;
+        const bg = selected ? theme.highlight.bg : ground;
+        if (selected) paint(frame, { x: 2, y, columns: frame.rect.columns - 4, rows: 1 }, theme.highlight);
+        put(frame, 2, y, width, (selected ? '▸ ' : '  ') + model.id, selected ? frame.theme.highlight : ink);
+        put(frame, width + 5, y, widthOf(prices), prices, { ...apricot, bg });
       });
       return;
     }
@@ -655,7 +666,8 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
       );
       const summary = [outcomes[active.status], number.format(active.durationMs) + ' ms'];
       if (active.intent) summary.push('Intento ' + active.intent);
-      line(frame, 8, summary.join('  ·  '), active.status === 'error' ? frame.theme.destructive : accent);
+      const [symbol, tone] = states[active.status];
+      line(frame, 8, symbol + ' ' + summary.join('  ·  '), tone);
       if (!active.steps.length) return line(frame, 10, 'Nessuna fase registrata.', frame.theme.muted);
       const rows: { label: string; style: Style; duration?: number; price?: string }[] = [];
       for (const step of active.steps) {
@@ -683,18 +695,30 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
       rows.slice(offset, offset + pageSize).forEach((row, i) => {
         const y = 12 + i;
         if (row.duration === undefined) return line(frame, y, row.label, row.style);
-        put(frame, 2, y, 22, row.label, row.style);
-        if (durationX > 28)
+        const tone = row.style === ink ? theme.success : row.style;
+        put(frame, 2, y, 1, row.label[0], tone);
+        put(frame, 4, y, 20, row.label.slice(2), row.style);
+        if (durationX > 28) {
+          const length = durationX - 26;
+          put(frame, 25, y, length, '░'.repeat(length), frame.theme.border);
           put(
             frame,
             25,
             y,
-            durationX - 26,
-            bar(row.duration, Math.max(active.durationMs, row.duration), durationX - 26),
-            row.style === ink ? accent : row.style,
+            length,
+            bar(row.duration, Math.max(active.durationMs, row.duration), length),
+            row.style === ink ? sky : tone,
           );
+        }
         put(frame, durationX, y, 12, (number.format(row.duration) + ' ms').padStart(12), row.style);
-        put(frame, width - 11, y, 13, (row.price ?? '').padStart(13), row.style);
+        put(
+          frame,
+          width - 11,
+          y,
+          13,
+          (row.price ?? '').padStart(13),
+          row.price === '—' ? theme.muted : apricot,
+        );
       });
       return;
     }
@@ -707,50 +731,76 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
         failed ? frame.theme.destructive : frame.theme.muted,
       );
     if (!executions.length) return line(frame, 8, 'Nessuna esecuzione registrata.', frame.theme.muted);
-    const wide = width >= 68;
-    const rowText = (
-      date: string,
-      channel: string,
-      input: string,
-      status: string,
-      time: string,
-      id: string,
-    ) =>
-      [
-        date.padEnd(wide ? 16 : 9),
-        channel.padEnd(10),
-        input.padEnd(9),
-        status.padEnd(9),
-        time.padStart(10),
-        wide ? '   ' + id : '',
-      ].join('');
-    line(
-      frame,
-      8,
-      '  ' + rowText(wide ? 'Data e ora' : 'Ora', 'Canale', 'Input', 'Esito', 'Durata', 'Traccia'),
-      frame.theme.muted,
-    );
+    const wide = width >= 74;
+    const channelX = wide ? 21 : 13;
+    const inputX = channelX + (width >= 80 ? 13 : 9);
+    const statusX = inputX + (width >= 80 ? 11 : 8);
+    const durationX = width - (wide ? 22 : 10);
+    const traceX = width - 6;
+    const meterWidth = durationX - statusX - 13;
+    const longest = Math.max(...executions.map((item) => item.durationMs));
+    put(frame, 4, 8, 15, wide ? 'Data e ora' : 'Ora', theme.muted);
+    put(frame, channelX, 8, 8, 'Canale', theme.muted);
+    put(frame, inputX, 8, 7, 'Input', theme.muted);
+    put(frame, statusX, 8, 10, 'Esito', theme.muted);
+    put(frame, durationX, 8, 12, 'Durata'.padStart(12), theme.muted);
+    if (wide) put(frame, traceX, 8, 8, 'Traccia', theme.muted);
     rule(frame, 2, 9, width);
-    paginate(frame, executions.length, 8);
+    const showPreview = wide && frame.rect.rows >= 26;
+    paginate(frame, executions.length, showPreview ? 14 : 8);
     offset = Math.max(executionIndex - pageSize + 1, Math.min(offset, executionIndex));
     executions.slice(offset, offset + pageSize).forEach((item, index) => {
       const current = executionIndex === offset + index;
       const date = executionTime.format(item.startedAt);
-      const row = rowText(
-        wide ? date : date.slice(-8),
-        item.channel,
-        inputs[item.input],
-        outcomes[item.status],
-        number.format(item.durationMs) + ' ms',
-        item.id.slice(0, 8),
-      );
-      line(
-        frame,
-        10 + index,
-        (current ? '▸ ' : '  ') + row,
-        current ? frame.theme.highlight : item.status === 'error' ? frame.theme.destructive : ink,
-      );
+      const [glyph, tone] = states[item.status];
+      const y = 10 + index;
+      const bg = current ? theme.highlight.bg : index % 2 ? ground : surface;
+      paint(frame, { x: 2, y, columns: width, rows: 1 }, { bg });
+      if (current) put(frame, 2, y, 1, '▸', { ...accent, bg });
+      put(frame, 4, y, wide ? 16 : 8, wide ? date : date.slice(-8), { ...ink, bg, bold: current });
+      put(frame, channelX, y, 8, item.channel, {
+        ...(item.channel === 'telegram' ? sky : theme.success),
+        bg,
+      });
+      put(frame, inputX, y, 7, inputs[item.input], { ...ink, bg });
+      put(frame, statusX, y, 10, glyph + ' ' + outcomes[item.status], { ...tone, bg });
+      if (meterWidth >= 5) {
+        put(frame, statusX + 12, y, meterWidth, '░'.repeat(meterWidth), { ...theme.border, bg });
+        put(frame, statusX + 12, y, meterWidth, bar(item.durationMs, longest, meterWidth), { ...tone, bg });
+      }
+      put(frame, durationX, y, 12, (number.format(item.durationMs) + ' ms').padStart(12), { ...ink, bg });
+      if (wide) put(frame, traceX, y, 8, item.id.slice(0, 8), { ...theme.muted, bg });
     });
+    if (showPreview) {
+      const current = executions[executionIndex];
+      const slowest = [...current.steps].sort((a, b) => b.durationMs - a.durationMs).slice(0, 3);
+      const inner = box(
+        frame,
+        { x: 2, y: frame.rect.rows - 9, rows: 5, columns: width },
+        'Traccia ' + current.id.slice(0, 8) + '  ·  Fasi più lunghe',
+        false,
+        theme.success,
+      );
+      const x = inner.x + 1;
+      if (!slowest.length)
+        panelText(frame, x, inner.y + 1, inner.columns - 2, 'Nessuna fase registrata.', theme.muted);
+      slowest.forEach((step, i) => {
+        const tone = step.status === 'error' ? theme.destructive : series[i];
+        const y = inner.y + i;
+        const length = inner.columns - 39;
+        panelText(frame, x, y, 23, (step.status === 'error' ? '× ' : '• ') + step.name, tone);
+        panelText(frame, x + 23, y, length, '░'.repeat(length), theme.border);
+        panelText(
+          frame,
+          x + 23,
+          y,
+          length,
+          bar(step.durationMs, Math.max(current.durationMs, step.durationMs), length),
+          tone,
+        );
+        panelText(frame, x + length + 24, y, 13, (number.format(step.durationMs) + ' ms').padStart(13));
+      });
+    }
   }
 
   function controlView(frame: Frame) {
@@ -773,9 +823,16 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
       panelText(frame, x, 8, width, 'Messaggio di esempio', frame.theme.muted);
       panelText(frame, x, 9, width, sample.text, frame.theme.heading);
       panelText(frame, x, 11, width, 'Cosa vedrebbe il modello', frame.theme.muted);
-      panelText(frame, x, 12, width, decisionSignals(sample.text).join(' · '), accent);
+      panelText(frame, x, 12, width, decisionSignals(sample.text).join(' · '), sky);
       panelText(frame, x, 14, width, 'Decisione ipotetica', frame.theme.muted);
-      panelText(frame, x, 15, width, sample.action, frame.theme.heading);
+      panelText(
+        frame,
+        x,
+        15,
+        width,
+        '↳ ' + sample.action,
+        sample.action === 'clarify' ? apricot : theme.success,
+      );
       panelText(frame, x, 17, width, sample.reason);
       return;
     }
@@ -848,7 +905,12 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
     }
     const wide = frame.rect.columns >= 78;
     const listWidth = wide ? Math.max(34, Math.floor(area.columns * 0.39)) : area.columns;
-    const list = box(frame, { ...area, columns: listWidth, rows: wide ? 9 : 5 }, 'Ruoli della pipeline');
+    const list = box(
+      frame,
+      { ...area, columns: listWidth, rows: wide ? 9 : 5 },
+      'Ruoli della pipeline',
+      true,
+    );
     for (const [index, id] of uses.entries()) {
       const route = control.routes[id];
       const y = list.y + (wide ? 1 + index * 3 : index);
@@ -856,7 +918,7 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
       const width = list.columns - 2;
       if (selected === index) {
         paint(frame, { x, y, columns: width, rows: 1 }, theme.highlight);
-        panelText(frame, x, y, 1, '▏', { ...accent, bg: theme.highlight.bg });
+        panelText(frame, x, y, 1, '▸', { ...accent, bg: theme.highlight.bg });
       }
       panelText(
         frame,
@@ -906,12 +968,35 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
       x,
       y,
       width,
-      control.hasApiKey ? 'OpenRouter' : 'OpenRouter · inattiva',
-      frame.theme.heading,
+      control.hasApiKey ? '● OpenRouter' : '○ OpenRouter · inattiva',
+      control.hasApiKey ? theme.success : apricot,
     );
-    panelText(frame, x, y + 1, width, `Modello    ${route.model}`);
-    panelText(frame, x, y + 2, width, `Riserva    ${route.fallback_model ?? '—'}`);
-    panelText(frame, x, y + 3, width, `Strategia  ${aiStrategies[route.strategy]}`);
+    const fields = [
+      ['Modello', route.model],
+      ['Riserva', route.fallback_model ?? '—'],
+      ['Strategia', aiStrategies[route.strategy]],
+    ];
+    for (const [index, [name, value]] of fields.entries()) {
+      const row = y + index + (wide ? 2 : 1);
+      panelText(frame, x, row, 10, name, theme.muted);
+      panelText(frame, x + 11, row, width - 11, value, index === 0 ? lilac : ink);
+    }
+    if (wide && frame.rect.rows >= 24) {
+      const flow =
+        use() === 'diary-intent'
+          ? ['Messaggio', 'Decision Model', 'Azione']
+          : ['Note del giorno', 'Riepilogo giornaliero', 'Sintesi'];
+      const size = flow.reduce((sum, label) => sum + widthOf(label), 14);
+      let left = Math.floor((frame.rect.columns - size) / 2);
+      for (const [index, label] of flow.entries()) {
+        if (index) {
+          put(frame, left, 18, 7, '  ──→  ', theme.muted);
+          left += 7;
+        }
+        put(frame, left, 18, widthOf(label), label, index === 1 ? lilac : ink);
+        left += widthOf(label);
+      }
+    }
   }
 
   const options: AppOptions = {
@@ -922,21 +1007,16 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
         line(frame, 1, 'Allarga il terminale a 54 × 22. Esc per uscire.');
         return;
       }
-      put(frame, 2, 1, 1, '◆', accent);
-      put(frame, 4, 1, 11, 'Buddy Admin', frame.theme.heading);
-      const scope = demo ? 'Demo · dati simulati' : api.target;
-      const scopeWidth = Math.min(widthOf(display(scope)), frame.rect.columns - 20);
-      put(frame, frame.rect.columns - 2 - scopeWidth, 1, scopeWidth, scope, frame.theme.muted);
-      rule(frame, 2, 4, frame.rect.columns - 4);
-      let x = 2;
-      (frame.rect.columns >= 78 ? tabs : shortTabs).forEach((label, index) => {
-        const key = String(index + 1);
-        const width = widthOf(label);
-        put(frame, x, 3, 1, key, frame.theme.muted);
-        put(frame, x + 2, 3, width, label, index === tab ? frame.theme.heading : frame.theme.muted);
-        if (index === tab) put(frame, x + 2, 4, width, '━'.repeat(width), accent);
-        x += width + (frame.rect.columns >= 78 && frame.rect.columns < 82 ? 4 : 5);
-      });
+      const face = failed
+        ? '• o •'
+        : busy
+          ? '– · –'
+          : confirm
+            ? '• ? •'
+            : previewExample !== undefined || status === 'Configurazione aggiornata.'
+              ? '^ ‿ ^'
+              : '• ᴗ •';
+      header(frame, tab, api.target, demo, face, plain);
       rowCount = 0;
       if (tab === 0) infraView(frame);
       if (tab === 1) modelsView(frame);
@@ -948,17 +1028,23 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
         rule(frame, 2, footer - 2, frame.rect.columns - 4);
       const page = rowCount ? `${offset + 1}–${Math.min(offset + pageSize, rowCount)} / ${rowCount}` : '';
       const pageWidth = page ? widthOf(page) + 2 : 0;
+      const recorded = status.startsWith('Aggiornato') || status === 'Configurazione aggiornata.';
+      if (status)
+        put(
+          frame,
+          2,
+          footer - 1,
+          1,
+          failed ? '!' : recorded ? '✓' : '·',
+          failed ? theme.destructive : recorded ? theme.success : apricot,
+        );
       put(
         frame,
-        2,
+        4,
         footer - 1,
-        frame.rect.columns - 4 - pageWidth,
+        frame.rect.columns - 6 - pageWidth,
         status,
-        failed
-          ? frame.theme.destructive
-          : status === 'Configurazione aggiornata.'
-            ? frame.theme.success
-            : frame.theme.muted,
+        failed ? theme.destructive : status === 'Configurazione aggiornata.' ? theme.success : theme.muted,
       );
       if (page)
         put(
@@ -1024,15 +1110,7 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
                         : tab === 3 && catalog
                           ? [['/', 'cerca'], ['↑↓', 'scorri'], ...common]
                           : common;
-      let hintX = 2;
-      for (const [key, label] of hints) {
-        const keyWidth = key ? widthOf(key) + 1 : 0;
-        const labelWidth = widthOf(label);
-        if (hintX + keyWidth + labelWidth > frame.rect.columns - 2) break;
-        if (key) put(frame, hintX, footer, keyWidth - 1, key, frame.theme.heading);
-        put(frame, hintX + keyWidth, footer, labelWidth, label, frame.theme.muted);
-        hintX += keyWidth + labelWidth + 3;
-      }
+      shortcuts(frame, hints);
     },
     keys(key, frame) {
       if (key.ctrl && key.base === 'c') return false;
