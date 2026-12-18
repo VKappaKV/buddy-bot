@@ -1,16 +1,7 @@
 import { createMemoryState } from '@chat-adapter/state-memory';
-import { createTelegramAdapter, TelegramAdapter, type TelegramMessage } from '@chat-adapter/telegram';
+import { TelegramAdapter } from '@chat-adapter/telegram';
 import { createWhatsAppAdapter, WhatsAppAdapter } from '@chat-adapter/whatsapp';
-import {
-  Actions,
-  Button,
-  Card,
-  Chat,
-  ConsoleLogger,
-  type CardElement,
-  type SlashCommandEvent,
-  type WebhookOptions,
-} from 'chat';
+import { Actions, Button, Card, Chat, ConsoleLogger, type CardElement, type SlashCommandEvent } from 'chat';
 import { Effect } from 'effect';
 import { aiAdminPath, serveAiAdmin } from './ai/admin.ts';
 import { openRouterService } from './ai/openrouter.ts';
@@ -43,6 +34,7 @@ import { handleReminderCommand } from './reminder/command.ts';
 import { dispatchReminders } from './reminder/dispatch.ts';
 import { createReminderStore } from './reminder/store.ts';
 import { showStatus } from './diary/status-command.ts';
+import { BuddyTelegramAdapter } from './telegram/adapter.ts';
 import { handleTaskCommand, showTasks } from './task/command.ts';
 import { transcribeVoice, WorkersAIQuotaExhausted } from './voice/transcription.ts';
 import { createVoiceDeferredStore } from './voice/deferred-store.ts';
@@ -85,17 +77,6 @@ const deferredVoiceRetry = 300_000;
 const providerWebhookFailure = 'Servizio temporaneamente indisponibile.';
 const scheduledFailure = 'Buddy scheduled work failed';
 const queueSetupFailure = 'Buddy voice queue setup failed';
-
-class QueueTelegramAdapter extends TelegramAdapter {
-  protected override startTypingForPrivateMessage(
-    telegramMessage: TelegramMessage,
-    threadId: string,
-    options?: WebhookOptions,
-  ): void {
-    if (telegramMessage.voice || telegramMessage.audio) return;
-    super.startTypingForPrivateMessage(telegramMessage, threadId, options);
-  }
-}
 
 function epochMs(value: unknown): number | undefined {
   const ms =
@@ -393,7 +374,7 @@ async function finishDiaryChoice(
   }
 }
 
-function telegramAdapter(env: Env) {
+function telegramAdapter(env: Env, ctx?: ExecutionContext) {
   const token = env.TELEGRAM_BOT_TOKEN || env.TELEGRAM_TOKEN;
   if (!token || !env.TELEGRAM_WEBHOOK_SECRET) throw new Error('Telegram adapter unavailable');
   const config = {
@@ -405,7 +386,7 @@ function telegramAdapter(env: Env) {
     longMessages: 'split',
     logger,
   } as const;
-  return env.VOICE_QUEUE ? new QueueTelegramAdapter(config) : createTelegramAdapter(config);
+  return new BuddyTelegramAdapter(config, Boolean(env.VOICE_QUEUE), ctx);
 }
 
 function nextVoiceQuotaAttempt(now: number): number {
@@ -648,7 +629,7 @@ export default {
       if (provided.length !== expected.length || !crypto.subtle.timingSafeEqual(provided, expected)) {
         return new Response(null, { status: 401 });
       }
-      adapter = telegramAdapter(env);
+      adapter = telegramAdapter(env, ctx);
     } else {
       if (
         !env.WHATSAPP_ACCESS_TOKEN ||

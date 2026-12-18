@@ -44,11 +44,7 @@ export async function transcribeVoice(
     throw new Error('Workers AI credentials are missing or invalid');
   }
 
-  let binary = '';
-  const chunkSize = 16_384;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
-  }
+  const audio = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
   const url = fixture
     ? 'https://pilot-fault.internal/voice'
     : `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/openai/whisper-large-v3-turbo`;
@@ -58,7 +54,7 @@ export async function transcribeVoice(
       ...(fixture ? {} : { authorization: `Bearer ${token}` }),
       'content-type': 'application/json',
     },
-    body: JSON.stringify({ audio: btoa(binary), task: 'transcribe' }),
+    body: JSON.stringify({ audio, task: 'transcribe' }),
     redirect: 'manual',
     signal: AbortSignal.timeout(15_000),
   };
