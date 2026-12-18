@@ -53,6 +53,7 @@ export function openRouterService(
   use: AiUse,
   route: AiRoute,
   metrics?: InferenceMetrics,
+  lowCost = false,
 ): Pick<Fetcher, 'fetch'> {
   const isIntent = use === 'diary-intent';
   return {
@@ -65,6 +66,7 @@ export function openRouterService(
           require_parameters: true,
           data_collection: 'deny',
           zdr: true,
+          ...(lowCost ? { max_price: { prompt: 0.2, completion: 0.8, request: 0 } } : {}),
           ...(route.strategy === 'balanced' ? {} : { sort: route.strategy }),
         },
         max_tokens: isIntent ? 256 : 4096,
@@ -86,6 +88,8 @@ export function openRouterService(
           },
         },
       });
+      if (lowCost && new TextEncoder().encode(body).byteLength > 64 * 1024)
+        return new Response(null, { status: 413 });
       const response = await fetch(openRouterApi + '/chat/completions', {
         method: 'POST',
         redirect: 'manual',

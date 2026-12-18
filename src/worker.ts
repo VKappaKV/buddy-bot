@@ -4,6 +4,16 @@ import { createWhatsAppAdapter, WhatsAppAdapter } from '@chat-adapter/whatsapp';
 import { Actions, Button, Card, Chat, ConsoleLogger, type CardElement, type SlashCommandEvent } from 'chat';
 import { Effect } from 'effect';
 import { aiAdminPath, serveAiAdmin } from './ai/admin.ts';
+import {
+  admitAi,
+  aiBudgetStatus,
+  aiEnabled,
+  aiPaused,
+  AiPaused,
+  resumeAi,
+  stopAi,
+  type AiBudgetEnv,
+} from './ai/budget.ts';
 import { openRouterService, type InferenceMetrics } from './ai/openrouter.ts';
 import { readAiRoute, type AiUse } from './ai/routes.ts';
 import { localDay as diaryDayAt, zoneFormatter } from './calendar.ts';
@@ -47,7 +57,7 @@ import { createVoiceDeferredStore } from './voice/deferred-store.ts';
 import type { VoiceFence } from './voice/fence.ts';
 import { decodeVoiceJob, downloadTelegramVoice, type VoiceJob } from './voice/job.ts';
 
-interface Env extends IntegrationEnv {
+interface Env extends IntegrationEnv, AiBudgetEnv {
   BUDDY_OPENROUTER_API_KEY?: string;
   BUDDY_AI_ADMIN_PASSWORD?: string;
   DAILY_SUMMARIZER?: Fetcher;
@@ -154,10 +164,21 @@ async function telegramOwner(env: Env): Promise<string | null> {
 }
 
 async function telegramAiService(env: Env, use: AiUse, defaultService?: Fetcher, metrics?: InferenceMetrics) {
+  if (!aiEnabled(env)) return undefined;
   const key = env.BUDDY_OPENROUTER_API_KEY;
   if (!key) return defaultService;
   const route = await readAiRoute(env.DB, use);
-  return route ? openRouterService(key, use, route, metrics) : defaultService;
+  if (!route) return defaultService;
+  const protectedPilot = env.BUDDY_AI_LIMITS !== undefined;
+  const service = openRouterService(key, use, route, metrics, protectedPilot);
+  if (!protectedPilot) return service;
+  return {
+    async fetch(input: RequestInfo | URL, init?: RequestInit) {
+      const response = await service.fetch(input, init);
+      if (response.status === 402) await stopAi(env.DB, 'provider-credit');
+      return response;
+    },
+  };
 }
 
 async function createTelegramSummarizer(
@@ -168,7 +189,13 @@ async function createTelegramSummarizer(
   const service = await telegramAiService(env, 'daily-summary', env.DAILY_SUMMARIZER, metrics);
   if (!service) return undefined;
   const summarize = createDailySummarizer({
-    service,
+    service: {
+      async fetch(input, init) {
+        if (!(await admitAi(env.DB, env)) || init?.signal?.aborted)
+          return new Response(null, { status: 503 });
+        return service.fetch(input, init);
+      },
+    },
     gate: createDailySummarizerGate(env.DB),
     now: Date.now,
   });
@@ -323,6 +350,7 @@ function createDiaryTextRoute(
       const metrics: InferenceMetrics = {};
       const classifier = await telegramAiService(env, 'diary-intent', env.DIARY_INTENT_CLASSIFIER, metrics);
       if (!classifier) return undefined;
+      if (!(await admitAi(env.DB, env))) return undefined;
       const intent = await trace.measure('Decisione', async (step) => {
         const result = await classifyDiaryIntent(text, classifier, undefined, () => {
           step.status = 'error';
@@ -459,6 +487,7 @@ function matchesVoiceOwner(job: VoiceJob, adapter: ReturnType<typeof telegramAda
 
 function transcribeWithTrace(env: Env, trace: ExecutionTrace, bytes: Uint8Array) {
   return trace.measure('Trascrizione', async (step) => {
+    if (!(await admitAi(env.DB, env))) throw new AiPaused();
     if (!env.PILOT_VOICE_TRANSCRIBER) step.model = 'openai/whisper-large-v3-turbo';
     const transcript = await transcribeVoice(
       bytes,
@@ -478,7 +507,7 @@ async function processVoiceJob(
   adapter: ReturnType<typeof telegramAdapter>,
   trace: ExecutionTrace,
   leaseToken?: string,
-): Promise<'processed' | 'quota' | 'retry'> {
+): Promise<'processed' | 'quota' | 'paused' | 'retry'> {
   const voiceFence = {
     ownerId: job.userId,
     messageId: job.messageId,
@@ -514,6 +543,7 @@ async function processVoiceJob(
         onFailure: (failure) => {
           if (failure._tag === 'VoiceFailure') {
             if (failure.cause instanceof WorkersAIQuotaExhausted) return 'quota' as const;
+            if (failure.cause instanceof AiPaused) return 'paused' as const;
           }
           return 'retry' as const;
         },
@@ -573,11 +603,18 @@ async function handleVoiceQueue(
               message.retry();
               return;
             }
-            if (outcome === 'quota') {
+            if (outcome === 'quota' || outcome === 'paused') {
               const failedAt = Date.now();
-              const retryAt = nextVoiceQuotaAttempt(failedAt);
+              const retryAt =
+                outcome === 'quota' ? nextVoiceQuotaAttempt(failedAt) : failedAt + deferredVoiceRetry;
               await trace.measure('Rinvio', () =>
-                store.defer(job, retryAt, failedAt + deferredVoiceRetention, failedAt, retryAt),
+                store.defer(
+                  job,
+                  retryAt,
+                  failedAt + deferredVoiceRetention,
+                  failedAt,
+                  outcome === 'quota' ? retryAt : undefined,
+                ),
               );
               trace.status = 'deferred';
             }
@@ -598,6 +635,7 @@ async function recoverDeferredVoice(env: Env, ownerId: string | null, ctx?: Exec
   const store = createVoiceDeferredStore(env.DB);
   await store.expire(null, Date.now());
   if (!ownerId) return;
+  if (await aiPaused(env.DB, env)) return;
   const lease = await store.claimDue(ownerId, Date.now(), crypto.randomUUID(), deferredVoiceLease);
   if (!lease) return;
   const adapter = telegramAdapter(env);
@@ -628,7 +666,7 @@ async function recoverDeferredVoice(env: Env, ownerId: string | null, ctx?: Exec
             outcome === 'quota' ? retryAt : undefined,
           ),
         );
-        trace.status = outcome === 'quota' ? 'deferred' : 'retry';
+        trace.status = outcome === 'quota' || outcome === 'paused' ? 'deferred' : 'retry';
       }
     },
     lease.job.executionId,
@@ -781,6 +819,19 @@ export default {
       };
 
       onOwnerCommand('/integrazioni', ({ ownerId }) => showIntegrations(env, ownerId));
+      onOwnerCommand('/ai_budget', () => aiBudgetStatus(env.DB, env));
+      onOwnerCommand('/ai_pausa', async () => {
+        if (env.BUDDY_AI_LIMITS === undefined)
+          return 'I limiti AI di Buddy vanno attivati nella configurazione.';
+        await stopAi(env.DB, 'manual');
+        return 'AI in pausa. Le richieste già partite possono terminare.';
+      });
+      onOwnerCommand('/ai_riprendi', async () => {
+        if (!aiEnabled(env) || env.BUDDY_AI_LIMITS === undefined)
+          return 'L’AI va abilitata nella configurazione.';
+        await resumeAi(env.DB);
+        return aiBudgetStatus(env.DB, env);
+      });
       onOwnerCommand('/evidenze', ({ ownerId }, { text }) => showIntegrationEvidence(env, ownerId, text));
       onOwnerCommand('/collega', ({ ownerId }, { text }) => launchIntegration(env, ownerId, text));
       for (const [name, action] of [

@@ -1,4 +1,5 @@
 import * as Cloudflare from '@alchemy.run/cloudflare';
+import { parseAiBudget } from './src/ai/budget.ts';
 import * as Alchemy from 'alchemy';
 import { Config, Effect, Option, Redacted } from 'effect';
 
@@ -81,6 +82,18 @@ export default Alchemy.Stack(
         ? { BUDDY_STT_ACCOUNT_ID: sttAccountId.value, BUDDY_STT_API_TOKEN: sttToken.value }
         : {};
     const diary: Cloudflare.WorkerBindingProps = {};
+    if (!faults) {
+      const enabled = yield* Config.Boolean('BUDDY_AI_ENABLED').pipe(Config.withDefault(true));
+      const limits = yield* Config.option(Config.String('BUDDY_AI_LIMITS'));
+      const configured = Option.getOrElse(limits, () => '').trim();
+      const budget = configured || (pilot ? '15/40/600' : '');
+      if (budget && !parseAiBudget(budget))
+        return yield* Effect.die(
+          'BUDDY_AI_LIMITS must be expected/daily/monthly with 0 < expected < daily <= monthly.',
+        );
+      diary.BUDDY_AI_ENABLED = enabled;
+      if (budget) diary.BUDDY_AI_LIMITS = budget;
+    }
     for (const name of faults ? [] : ['BUDDY_OPENROUTER_API_KEY', 'BUDDY_AI_ADMIN_PASSWORD']) {
       const setting = yield* Config.option(Config.Redacted(name));
       if (Option.isNone(setting) || !Redacted.value(setting.value).trim()) continue;
