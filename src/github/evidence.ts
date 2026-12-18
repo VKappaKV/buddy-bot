@@ -1,3 +1,4 @@
+import { Option, Schema } from 'effect';
 import type { EvidencePage, EvidenceSource, EvidenceWindow } from '../integration/evidence/model.ts';
 
 const API = 'https://api.github.com';
@@ -6,15 +7,40 @@ const MEMBERSHIP_PAGE_SIZE = 100;
 const ISSUE_PAGE_SIZE = 32;
 const EVENT_PAGE_SIZE = 16;
 
+const positiveInt = Schema.Int.check(Schema.isGreaterThan(0));
+const stateSchema = Schema.Struct({
+  issues: Schema.NullOr(Schema.String),
+  pending: Schema.Array(positiveInt),
+  events: Schema.NullOr(Schema.String),
+  fullname: Schema.optional(Schema.String),
+  membershipPage: Schema.optional(positiveInt),
+  membershipHint: Schema.optional(positiveInt),
+  issuePageSize: Schema.optional(Schema.Literal(ISSUE_PAGE_SIZE)),
+});
 type State = {
-  issues: string | null;
-  pending: number[];
-  events: string | null;
-  fullname?: string;
-  membershipPage?: number;
-  membershipHint?: number;
-  issuePageSize?: number;
+  -readonly [K in keyof typeof stateSchema.Type]: K extends 'pending'
+    ? number[]
+    : (typeof stateSchema.Type)[K];
 };
+const membershipSchema = Schema.Struct({
+  repositories: Schema.Array(
+    Schema.Struct({
+      id: Schema.Union([positiveInt, Schema.NonEmptyString.check(Schema.isPattern(/^\d+$/u))]),
+      full_name: Schema.String,
+    }),
+  ),
+});
+const issuePageSchema = Schema.Array(Schema.Struct({ number: positiveInt }));
+const eventPageSchema = Schema.Array(
+  Schema.Struct({
+    id: positiveInt,
+    event: Schema.String,
+    created_at: Schema.String.check(Schema.makeFilter((value) => Number.isFinite(Date.parse(value)))),
+    actor: Schema.optional(Schema.Unknown),
+    html_url: Schema.optional(Schema.Unknown),
+  }),
+);
+const invalidResponse = () => new GithubEvidenceError('GitHub returned invalid evidence data.');
 export class GithubEvidenceError extends Error {
   constructor(
     message: string,
@@ -27,23 +53,21 @@ const encode = (value: State): string => btoa(JSON.stringify(value));
 function decode(cursor: string | null): State {
   if (!cursor) return { issues: null, pending: [], events: null };
   try {
-    const v = JSON.parse(atob(cursor)) as State;
-    if (
-      (v.issues !== null && typeof v.issues !== 'string') ||
-      !Array.isArray(v.pending) ||
-      v.pending.some((n) => !Number.isSafeInteger(n) || n < 1) ||
-      (v.events !== null && typeof v.events !== 'string') ||
-      (v.fullname !== undefined && typeof v.fullname !== 'string') ||
-      (v.membershipPage !== undefined && (!Number.isSafeInteger(v.membershipPage) || v.membershipPage < 1)) ||
-      (v.membershipHint !== undefined && (!Number.isSafeInteger(v.membershipHint) || v.membershipHint < 1)) ||
-      (v.issuePageSize !== undefined && v.issuePageSize !== ISSUE_PAGE_SIZE)
-    )
-      throw new Error();
-    // Historical cursors carried accepted event IDs; D1 now owns durable deduplication.
-    delete (v as State & { accepted?: unknown }).accepted;
-    return v;
+    const v = Option.getOrThrowWith(
+      Schema.decodeUnknownOption(Schema.fromJsonString(stateSchema))(atob(cursor)),
+      invalidResponse,
+    );
+    // Historical accepted IDs are discarded by the schema; D1 owns durable deduplication.
+    return { ...v, pending: [...v.pending] };
   } catch {
     throw new Error('Invalid GitHub evidence cursor.');
+  }
+}
+async function evidenceJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    throw invalidResponse();
   }
 }
 function url(path: string): URL {
@@ -142,10 +166,12 @@ export async function fetchGithubEvidencePage(input: {
   const pageNumber = state.membershipPage ?? state.membershipHint ?? 1;
   membershipUrl.searchParams.set('page', String(pageNumber));
   const membershipResponse = await get(membershipUrl);
-  const membershipBody = (await membershipResponse.json()) as { repositories?: unknown };
-  if (!Array.isArray(membershipBody.repositories))
-    throw new Error('GitHub returned an invalid repository list.');
-  const rows = membershipBody.repositories as Array<Record<string, unknown>>;
+  const membershipBody = Option.getOrThrowWith(
+    Schema.decodeUnknownOption(membershipSchema)(await evidenceJson(membershipResponse)),
+    invalidResponse,
+  );
+  const rows = membershipBody.repositories;
+  if (rows.length > MEMBERSHIP_PAGE_SIZE) throw invalidResponse();
   if (
     state.membershipHint !== undefined &&
     pageNumber > 1 &&
@@ -223,22 +249,16 @@ export async function fetchGithubEvidencePage(input: {
         ? resumeUrl(state.events, [eventPath, numericEventPath], 16)
         : url(`${eventPath}?per_page=${EVENT_PAGE_SIZE}`),
     );
-    const body = (await response.json()) as unknown;
-    if (!Array.isArray(body)) throw new Error('GitHub returned invalid issue events.');
-    const events = body.flatMap((raw) => {
-      if (!raw || typeof raw !== 'object') return [];
-      const event = raw as Record<string, unknown>;
-      const time = typeof event.created_at === 'string' ? Date.parse(event.created_at) : NaN;
-      if (
-        !Number.isSafeInteger(event.id) ||
-        !Number.isFinite(time) ||
-        time < window.from ||
-        time > window.through ||
-        typeof event.event !== 'string'
-      )
-        return [];
+    const body = Option.getOrThrowWith(
+      Schema.decodeUnknownOption(eventPageSchema)(await evidenceJson(response)),
+      invalidResponse,
+    );
+    if (body.length > EVENT_PAGE_SIZE) throw invalidResponse();
+    const events = body.flatMap((event) => {
+      const time = Date.parse(event.created_at);
+      if (time < window.from || time > window.through) return [];
       const actor =
-        event.actor && typeof event.actor === 'object' ? (event.actor as Record<string, unknown>).id : null;
+        event.actor && typeof event.actor === 'object' && 'id' in event.actor ? event.actor.id : null;
       const id = `github-event:${event.id}`;
       return [
         {
@@ -263,17 +283,12 @@ export async function fetchGithubEvidencePage(input: {
   if (!state.issues) return { events: [], nextCursor: null };
   const issueUrl = resumeUrl(state.issues, [issuesPath, numericIssuesPath], ISSUE_PAGE_SIZE);
   const response = await get(issueUrl);
-  const body = (await response.json()) as unknown;
-  if (!Array.isArray(body)) throw new Error('GitHub returned an invalid issues list.');
-  state.pending = body.flatMap((row: unknown) =>
-    row &&
-    typeof row === 'object' &&
-    Number.isSafeInteger((row as Record<string, unknown>).number) &&
-    ((row as Record<string, unknown>).number as number) > 0
-      ? [(row as { number: number }).number]
-      : [],
+  const body = Option.getOrThrowWith(
+    Schema.decodeUnknownOption(issuePageSchema)(await evidenceJson(response)),
+    invalidResponse,
   );
-  if (state.pending.length > ISSUE_PAGE_SIZE) throw new Error('GitHub returned too many issues in one page.');
+  if (body.length > ISSUE_PAGE_SIZE) throw new Error('GitHub returned too many issues in one page.');
+  state.pending = body.map((row) => row.number);
   const next = checkedNext(response, [issuesPath, numericIssuesPath], ISSUE_PAGE_SIZE);
   state.issues = next;
   // Issues can be updated after the fixed window; events are independently filtered by occurredAt.

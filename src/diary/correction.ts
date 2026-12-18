@@ -1,5 +1,5 @@
 import { isCalendarDay } from '../calendar.ts';
-import { createDailyNoteStore } from '../daily/note/store.ts';
+import { writeDiaryBatch } from './write.ts';
 
 export type DiaryCorrection = {
   ownerId: string;
@@ -43,10 +43,10 @@ export async function correctDiaryEntry(
       "UPDATE diary SET text=? WHERE channel='telegram' AND message_id=? AND owner=? AND local_day=? AND text<>? AND text=(SELECT old_text FROM diary_corrections WHERE owner_id=? AND command_id=? AND source_message_id=? AND new_text=?) AND changes()>0",
     )
     .bind(text, sourceMessageId, ownerId, source.local_day, text, ownerId, commandId, sourceMessageId, text);
-  const dirty = createDailyNoteStore(db).dirtyStatement(ownerId, source.local_day);
-  if (!dirty) return 'missing';
-
-  const results = await db.batch([insertReceipt, updateSource, dirty]);
+  const results = await writeDiaryBatch(db, {
+    before: [insertReceipt],
+    sourceWrite: { statement: updateSource, day: { ownerId, localDay: source.local_day } },
+  });
   if (results[1]?.meta?.changes) return 'corrected';
   if (results[0]?.meta?.changes) return 'unchanged';
   const racedReplay = await db

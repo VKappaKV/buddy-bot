@@ -1,3 +1,4 @@
+import { timingSafeEqual } from '../crypto.ts';
 import { readUtf8Body } from '../provider-body.ts';
 import { executionsPath } from '../executions.ts';
 import { recentExecutions } from '../execution-log.ts';
@@ -46,7 +47,7 @@ export async function serveAiAdmin(
   const encoder = new TextEncoder();
   const provided = encoder.encode(request.headers.get('authorization') ?? '');
   const expected = encoder.encode('Basic ' + btoa('admin:' + password));
-  if (provided.length !== expected.length || !crypto.subtle.timingSafeEqual(provided, expected))
+  if (!timingSafeEqual(provided, expected))
     return new Response('Accedi come admin.', {
       status: 401,
       headers: { ...headers, 'WWW-Authenticate': 'Basic realm="Buddy AI", charset="UTF-8"' },

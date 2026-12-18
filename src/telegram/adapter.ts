@@ -1,3 +1,5 @@
+import { logger, type Env } from '../runtime/env.ts';
+import { sha256Hex } from '../crypto.ts';
 import {
   TelegramAdapter,
   type TelegramAdapterConfig,
@@ -26,7 +28,7 @@ export class BuddyTelegramAdapter extends TelegramAdapter {
     if (args[0] !== 'getMe' || !this.staticBotToken) return super.telegramFetch<TResult>(...args);
 
     const identity = new TextEncoder().encode(JSON.stringify([this.apiBaseUrl, this.staticBotToken]));
-    const key: string = Buffer.from(await crypto.subtle.digest('SHA-256', identity)).toString('hex');
+    const key = await sha256Hex(identity);
     if (profile && profile.key === key && Date.now() < profile.expiresAt) return profile.bot as TResult;
 
     const bot = await super.telegramFetch<TelegramUser>(...args);
@@ -50,4 +52,19 @@ export class BuddyTelegramAdapter extends TelegramAdapter {
       ctx ? { ...options, waitUntil: (task) => ctx.waitUntil(task) } : options,
     );
   }
+}
+
+export function telegramAdapter(env: Env, ctx?: ExecutionContext) {
+  const token = env.TELEGRAM_BOT_TOKEN || env.TELEGRAM_TOKEN;
+  if (!token || !env.TELEGRAM_WEBHOOK_SECRET) throw new Error('Telegram adapter unavailable');
+  const config = {
+    botToken: token,
+    secretToken: env.TELEGRAM_WEBHOOK_SECRET,
+    mode: 'webhook',
+    apiUrl: env.TELEGRAM_API_URL,
+    persistThreadHistory: false,
+    longMessages: 'split',
+    logger,
+  } as const;
+  return new BuddyTelegramAdapter(config, Boolean(env.VOICE_QUEUE), ctx);
 }

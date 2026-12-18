@@ -136,6 +136,7 @@ export async function handleReminderCommand({
       slots: ['09:00'],
     },
     paused: false,
+    deferreds: [],
   };
   const save = async (next: ReminderSettings, reply: string) => {
     const result = await store.write(ownerId, stored?.version ?? null, next, commandId);
@@ -160,7 +161,7 @@ export async function handleReminderCommand({
           ? ` Oggi: ${override.slots.join(', ')}.`
           : ' Oggi: nessun promemoria.'
         : '';
-    const deferred = settings.deferreds ?? (settings.deferred ? [settings.deferred] : []);
+    const deferred = settings.deferreds;
     const hypothetical = parts.length > 0;
     const list = upcoming(
       policy,
@@ -261,7 +262,7 @@ export async function handleReminderCommand({
     const last = await store.lastSent(ownerId, occurrenceId);
     if (!last) return 'Non trovo un promemoria appena consegnato da rimandare.';
     const dueAt = new Date(Math.ceil((sentAt + minutes * 60_000) / 60_000) * 60_000).toISOString();
-    const deferreds = settings.deferreds ?? (settings.deferred ? [settings.deferred] : []);
+    const deferreds = settings.deferreds;
     const generation =
       Math.max(
         last.generation,

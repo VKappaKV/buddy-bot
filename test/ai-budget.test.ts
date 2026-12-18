@@ -79,7 +79,9 @@ it('sends price ceilings and refuses an oversized input before contacting OpenRo
       true,
     );
     const url = 'https://summarizer.internal/daily';
-    const input = (text: string) => ({ body: JSON.stringify({ sources: [{ text }] }) });
+    const input = (text: string) => ({
+      body: JSON.stringify({ sources: [{ messageId: 'budget-source', text }] }),
+    });
     expect((await service.fetch(url, input('è'.repeat(40_000)))).status).toBe(413);
     expect(fetch).not.toHaveBeenCalled();
     expect((await service.fetch(url, input('Un breve appunto.'))).status).toBe(402);

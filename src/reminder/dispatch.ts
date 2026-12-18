@@ -18,7 +18,7 @@ export async function dispatchReminders({ store, ownerId, now, send }: DispatchI
   const candidates: Array<{ occurrence: ReminderOccurrence; generation: number }> = [];
   const minute = Math.floor(now.getTime() / 60_000) * 60_000;
 
-  for (const deferred of settings.deferreds ?? (settings.deferred ? [settings.deferred] : [])) {
+  for (const deferred of settings.deferreds) {
     // A postponed reminder is eligible for exactly its rounded-up UTC cron minute.
     if (Date.parse(deferred.dueAt) !== minute) continue;
     const override = settings.todayOverride;

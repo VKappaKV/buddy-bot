@@ -77,6 +77,33 @@ describe('deferred voice capture fence', () => {
     expect(await db.prepare('SELECT * FROM daily_note_days').all()).toMatchObject({ results: [] });
   }
 
+  it.each(['skip', 'reply'] as const)(
+    'claims an explicit %s decision once without saving a note',
+    async (action) => {
+      let sent = 0;
+      const route: RouteDiaryText = async () =>
+        action === 'skip'
+          ? { action: 'skip' }
+          : {
+              action: 'reply',
+              send: async () => {
+                sent += 1;
+              },
+            };
+      await runCapture(undefined, undefined, undefined, route);
+      expect(await db.prepare('SELECT status,job_json FROM voice_deferred_jobs').first()).toEqual({
+        status: 'done',
+        job_json: null,
+      });
+      await expect(runCapture(undefined, undefined, undefined, route)).rejects.toMatchObject({
+        _tag: 'StorageFailure',
+      });
+      expect(sent).toBe(action === 'reply' ? 1 : 0);
+      expect(lastReplies).toEqual([]);
+      await expectNoCapture();
+    },
+  );
+
   it('keeps the vocal job retryable if preparing a read reply fails before the terminal claim', async () => {
     await expect(
       runCapture(undefined, undefined, undefined, async () => {

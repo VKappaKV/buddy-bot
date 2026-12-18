@@ -1,14 +1,12 @@
+import { admitAi, AiPaused } from '../ai/budget.ts';
+import { WorkersAIQuotaExhausted } from './job.ts';
+export { WorkersAIQuotaExhausted } from './job.ts';
+import type { Env } from '../runtime/env.ts';
+import type { ExecutionTrace } from '../execution-log.ts';
 import { Schema } from 'effect';
 import { cancelBody, readProviderBody } from '../provider-body.ts';
 
 const MAX_ERROR_BODY_BYTES = 64 * 1024;
-
-export class WorkersAIQuotaExhausted extends Error {
-  constructor() {
-    super('Workers AI daily free quota is exhausted');
-    this.name = 'WorkersAIQuotaExhausted';
-  }
-}
 
 async function hasDailyQuotaError(response: Response): Promise<boolean> {
   const body = await readProviderBody(response.body, MAX_ERROR_BODY_BYTES);
@@ -68,4 +66,19 @@ export async function transcribeVoice(
   }
   const { result } = Schema.decodeUnknownSync(TranscriptResponse)(await response.json());
   return result.text;
+}
+
+export function transcribeWithTrace(env: Env, trace: ExecutionTrace, bytes: Uint8Array) {
+  return trace.measure('Trascrizione', async (step) => {
+    if (!(await admitAi(env.DB, env))) throw new AiPaused();
+    if (!env.PILOT_VOICE_TRANSCRIBER) step.model = 'openai/whisper-large-v3-turbo';
+    const transcript = await transcribeVoice(
+      bytes,
+      env.BUDDY_STT_ACCOUNT_ID,
+      env.BUDDY_STT_API_TOKEN,
+      env.PILOT_VOICE_TRANSCRIBER,
+    );
+    if (!transcript.trim()) trace.status = 'skipped';
+    return transcript;
+  });
 }

@@ -1,3 +1,5 @@
+import { Option, Schema } from 'effect';
+
 const GITHUB_WEB = 'https://github.com';
 const GITHUB_API = 'https://api.github.com';
 const API_VERSION = '2026-03-10';
@@ -49,16 +51,44 @@ export class GithubOAuthError extends Error {
 
 export type GithubOAuthClient = ReturnType<typeof createGithubOAuthClient>;
 
-function requiredString(value: unknown, label: string): string {
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new GithubOAuthError(`GitHub returned an invalid ${label}.`, 'invalid_response');
-  }
-  return value;
-}
-
-function optionalPositiveInt(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
-}
+const positiveInt = Schema.Int.check(Schema.isGreaterThan(0));
+const remoteId = Schema.Union([positiveInt, Schema.NonEmptyString.check(Schema.isPattern(/^\d+$/u))]);
+const tokenResponse = Schema.Struct({
+  access_token: Schema.NonEmptyString,
+  token_type: Schema.Literal('bearer'),
+  expires_in: Schema.optional(positiveInt),
+  refresh_token: Schema.optional(Schema.NonEmptyString),
+  refresh_token_expires_in: Schema.optional(positiveInt),
+  scope: Schema.optional(Schema.String),
+});
+const identityResponse = Schema.Struct({
+  id: remoteId,
+  login: Schema.NonEmptyString,
+  name: Schema.optional(Schema.Unknown),
+});
+const installationsResponse = Schema.Struct({
+  installations: Schema.Array(
+    Schema.Struct({
+      id: remoteId,
+      account: Schema.Struct({ login: Schema.NonEmptyString }),
+      target_type: Schema.optional(Schema.Unknown),
+    }),
+  ),
+});
+const repositoriesResponse = Schema.Struct({
+  repositories: Schema.Array(
+    Schema.Struct({
+      id: remoteId,
+      name: Schema.NonEmptyString,
+      full_name: Schema.optional(Schema.Unknown),
+      private: Schema.optional(Schema.Unknown),
+      html_url: Schema.optional(Schema.Unknown),
+      default_branch: Schema.optional(Schema.Unknown),
+    }),
+  ),
+});
+const invalidResponse = () =>
+  new GithubOAuthError('GitHub returned an invalid response.', 'invalid_response');
 
 function endpoint(path: string): URL {
   return new URL(path, GITHUB_API);
@@ -208,27 +238,21 @@ export function createGithubOAuthClient(options: {
         redirect: 'manual',
         signal,
       });
-      const body = (await jsonResponse(response, true)) as Record<string, unknown>;
-      if (typeof body.error === 'string') {
+      const payload = await jsonResponse(response, true);
+      if (payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string') {
         throw new GithubOAuthError(
           'GitHub authorization failed. Start the connection again.',
           'provider_error',
         );
       }
-      if (typeof body.access_token !== 'string' || body.token_type !== 'bearer') {
-        throw new GithubOAuthError(
-          'GitHub returned an invalid token response.',
-          'invalid_response',
-          response.status,
-        );
-      }
+      const body = Option.getOrThrowWith(Schema.decodeUnknownOption(tokenResponse)(payload), invalidResponse);
       return {
         accessToken: body.access_token,
         tokenType: 'bearer',
-        ...(optionalPositiveInt(body.expires_in) ? { expiresIn: optionalPositiveInt(body.expires_in) } : {}),
+        ...(body.expires_in !== undefined ? { expiresIn: body.expires_in } : {}),
         ...(typeof body.refresh_token === 'string' ? { refreshToken: body.refresh_token } : {}),
-        ...(optionalPositiveInt(body.refresh_token_expires_in)
-          ? { refreshTokenExpiresIn: optionalPositiveInt(body.refresh_token_expires_in) }
+        ...(body.refresh_token_expires_in !== undefined
+          ? { refreshTokenExpiresIn: body.refresh_token_expires_in }
           : {}),
         ...(typeof body.scope === 'string' ? { scope: body.scope } : {}),
       };
@@ -236,12 +260,12 @@ export function createGithubOAuthClient(options: {
 
     async readIdentity(accessToken: string, signal?: AbortSignal): Promise<{ id: string; name: string }> {
       const response = await apiGet(endpoint('/user'), accessToken, signal);
-      const body = (await jsonResponse(response)) as Record<string, unknown>;
+      const body = Option.getOrThrowWith(
+        Schema.decodeUnknownOption(identityResponse)(await jsonResponse(response)),
+        invalidResponse,
+      );
       const id = body.id;
-      const login = requiredString(body.login, 'user login');
-      if ((typeof id !== 'number' && typeof id !== 'string') || String(id).length === 0) {
-        throw new GithubOAuthError('GitHub returned an invalid user identity.', 'invalid_response');
-      }
+      const login = body.login;
       return { id: String(id), name: typeof body.name === 'string' && body.name ? body.name : login };
     },
 
@@ -253,26 +277,17 @@ export function createGithubOAuthClient(options: {
       const path = '/user/installations';
       const url = paginationUrl(cursor, path);
       const response = await apiGet(url, accessToken, signal);
-      const body = (await jsonResponse(response)) as Record<string, unknown>;
-      if (!Array.isArray(body.installations))
-        throw new GithubOAuthError('GitHub returned an invalid installations list.', 'invalid_response');
-      const items = body.installations.map((value: unknown) => {
-        if (!value || typeof value !== 'object')
-          throw new GithubOAuthError('GitHub returned an invalid installation.', 'invalid_response');
-        const row = value as Record<string, unknown>;
-        const account =
-          row.account && typeof row.account === 'object'
-            ? (row.account as Record<string, unknown>)
-            : undefined;
-        return {
-          id: String(row.id ?? ''),
-          name: requiredString(account?.login, 'installation account'),
-          ...(typeof row.target_type === 'string' ? { targetType: row.target_type } : {}),
-          ...(typeof account?.login === 'string' ? { accountLogin: account.login } : {}),
-        };
-      });
-      if (items.some((item) => !/^\d+$/.test(item.id)))
-        throw new GithubOAuthError('GitHub returned an invalid installation ID.', 'invalid_response');
+      const body = Option.getOrThrowWith(
+        Schema.decodeUnknownOption(installationsResponse)(await jsonResponse(response)),
+        invalidResponse,
+      );
+      if (body.installations.length > PAGE_SIZE) throw invalidResponse();
+      const items = body.installations.map((row) => ({
+        id: String(row.id),
+        name: row.account.login,
+        ...(typeof row.target_type === 'string' ? { targetType: row.target_type } : {}),
+        accountLogin: row.account.login,
+      }));
       return { items, nextCursor: nextLink(response, path) };
     },
 
@@ -287,26 +302,19 @@ export function createGithubOAuthClient(options: {
       const path = `/user/installations/${installationId}/repositories`;
       const url = paginationUrl(cursor, path);
       const response = await apiGet(url, accessToken, signal);
-      const body = (await jsonResponse(response)) as Record<string, unknown>;
-      if (!Array.isArray(body.repositories))
-        throw new GithubOAuthError('GitHub returned an invalid repository list.', 'invalid_response');
-      const items = body.repositories.map((value: unknown) => {
-        if (!value || typeof value !== 'object')
-          throw new GithubOAuthError('GitHub returned an invalid repository.', 'invalid_response');
-        const row = value as Record<string, unknown>;
-        const id = row.id;
-        if ((typeof id !== 'number' && typeof id !== 'string') || !/^\d+$/.test(String(id))) {
-          throw new GithubOAuthError('GitHub returned an invalid repository ID.', 'invalid_response');
-        }
-        return {
-          id: String(id),
-          name: requiredString(row.name, 'repository name'),
-          ...(typeof row.full_name === 'string' ? { fullName: row.full_name } : {}),
-          ...(typeof row.private === 'boolean' ? { private: row.private } : {}),
-          ...(typeof row.html_url === 'string' ? { url: row.html_url } : {}),
-          ...(typeof row.default_branch === 'string' ? { defaultBranch: row.default_branch } : {}),
-        };
-      });
+      const body = Option.getOrThrowWith(
+        Schema.decodeUnknownOption(repositoriesResponse)(await jsonResponse(response)),
+        invalidResponse,
+      );
+      if (body.repositories.length > PAGE_SIZE) throw invalidResponse();
+      const items = body.repositories.map((row) => ({
+        id: String(row.id),
+        name: row.name,
+        ...(typeof row.full_name === 'string' ? { fullName: row.full_name } : {}),
+        ...(typeof row.private === 'boolean' ? { private: row.private } : {}),
+        ...(typeof row.html_url === 'string' ? { url: row.html_url } : {}),
+        ...(typeof row.default_branch === 'string' ? { defaultBranch: row.default_branch } : {}),
+      }));
       return { items, nextCursor: nextLink(response, path) };
     },
 

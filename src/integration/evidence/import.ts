@@ -1,3 +1,4 @@
+import { dayMs } from '../../calendar.ts';
 import {
   evidenceCursorMaxLength,
   type EvidencePage,
@@ -15,7 +16,6 @@ type Access =
   | { status: 'ready'; accessToken: string; accountId: string; revision: number }
   | { status: 'retry' | 'reauth' };
 type Target = { remoteId: string; parentId: string | null };
-const DAY = 24 * 60 * 60 * 1000;
 const OVERLAP = 2 * 60 * 1000;
 
 export type EvidencePollOutcome =
@@ -89,8 +89,8 @@ export async function runNextEvidencePage(input: {
   const atStart = clock();
   if (!progress.window && progress.watermark !== null && progress.watermark >= atStart)
     return { status: 'idle' };
-  const from = Math.max(0, progress.watermark === null ? atStart - 7 * DAY : progress.watermark - OVERLAP);
-  const window = progress.window ?? { from, through: Math.min(atStart, from + 7 * DAY) };
+  const from = Math.max(0, progress.watermark === null ? atStart - 7 * dayMs : progress.watermark - OVERLAP);
+  const window = progress.window ?? { from, through: Math.min(atStart, from + 7 * dayMs) };
   const signal = AbortSignal.timeout(15_000);
   let page: EvidencePage;
   try {

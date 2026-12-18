@@ -63,6 +63,28 @@ describe('diary intent', () => {
     ).toBe('clarify');
   });
 
+  it('retains the safe fallback if the diagnostic callback throws', async () => {
+    const classifier = { fetch: async () => Response.json({ intent: 'invalid' }) } as unknown as Fetcher;
+    await expect(
+      classifyDiaryIntent('text', classifier, 100, () => {
+        throw new Error('telemetry failed');
+      }),
+    ).resolves.toBe('clarify');
+  });
+
+  it('rejects corrupted persisted clarification payload metadata instead of returning it as typed input', async () => {
+    await store.getOrCreate({ ownerId: owner, messageId, intent: 'clarify', text: 'note', now });
+    await db
+      .prepare('UPDATE diary_intents SET sent_at=-1 WHERE owner_id=? AND message_id=?')
+      .bind(owner, messageId)
+      .run();
+    expect(await store.read(owner, messageId, now)).toBeNull();
+    expect(await store.choose({ ownerId: owner, messageId, choice: 'save', now })).toEqual({
+      accepted: false,
+      record: null,
+    });
+  });
+
   it('uses one deadline when fetch or a response body ignores cancellation', async () => {
     const neverFetch = { fetch: () => new Promise<Response>(() => undefined) } as unknown as Fetcher;
     const stalledBody = new ReadableStream<Uint8Array>({ start() {} });

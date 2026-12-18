@@ -133,6 +133,32 @@ describe('daily-note store with real capture and Miniflare D1', () => {
     expect(await currentVersions(ownerA, day)).toEqual({ input_version: 1, final_version: 0 });
   });
 
+  it('rejects orphaned and unreadable facts before storing or publishing a revision', async () => {
+    await captureEntry({ id: 'grounded-source', text: 'Source note' });
+    expect(await store.acquireLease(ownerA, day, 1, 'lease', now, 1000)).toBe(true);
+    const input = {
+      ownerId: ownerA,
+      localDay: day,
+      version: 1,
+      token: 'lease',
+      now,
+      finalizedAt: now,
+      sourceSnapshot: [{ messageId: 'grounded-source', sentAt, text: 'Source note' }],
+      considerations: { text: 'Summary' },
+    };
+    for (const fact of [
+      { type: 'progress' as const, description: 'Orphan', sourceNoteId: 'missing' },
+      { type: 'progress' as const, description: '   ', sourceNoteId: 'grounded-source' },
+      { type: 'progress' as const, description: 'a'.repeat(501), sourceNoteId: 'grounded-source' },
+      { type: 'progress' as const, description: 'Fact', area: ' ', sourceNoteId: 'grounded-source' },
+    ]) {
+      expect(await store.prepareRevision({ ...input, facts: [fact] })).toBe(false);
+      expect(await store.finalize({ ...input, facts: [fact] })).toBe(false);
+    }
+    expect(await currentVersions(ownerA, day)).toEqual({ input_version: 1, final_version: 0 });
+    expect(await store.readRevision(ownerA, day, 1)).toBeNull();
+  });
+
   it('bumps one owner/day version once when the same dated entry is concurrently redelivered', async () => {
     const entry = { ownerId: ownerA, id: 'capture-replay', localDay: day, sentAt, text: 'Una camminata.' };
     await Promise.all([captureEntry(entry), captureEntry(entry)]);

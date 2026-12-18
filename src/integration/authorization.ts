@@ -1,5 +1,11 @@
+import { encodeBase64Url as encode } from '../encoding.ts';
 import type { GrantCredentials } from './grant-store.ts';
-import { hashLaunchToken, validateTelegramInitData, type IntegrationProvider } from './launch.ts';
+import {
+  hashLaunchToken,
+  providerName as label,
+  validateTelegramInitData,
+  type IntegrationProvider,
+} from './launch.ts';
 import { readUtf8Body } from '../provider-body.ts';
 
 export const integrationProviders = ['github', 'linear'] as const;
@@ -54,15 +60,6 @@ export function integrationOrigin(input: string | undefined): string | undefined
 
 export function integrationProvider(input: string): IntegrationProvider | undefined {
   return integrationProviders.find((provider) => provider === input);
-}
-
-const label = (provider: IntegrationProvider) => (provider === 'github' ? 'GitHub' : 'Linear');
-
-function encode(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...bytes))
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replace(/=+$/u, '');
 }
 
 const nonce = () => encode(crypto.getRandomValues(new Uint8Array(32)));

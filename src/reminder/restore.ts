@@ -1,6 +1,7 @@
-import { isLocalMinute, isTimeZone, isUtcInstant } from '../calendar.ts';
-import type { ReminderOccurrence, ReminderPolicy } from './policy.ts';
-import type { ReminderSettings } from './store.ts';
+import { isUtcInstant } from '../calendar.ts';
+import { Option, Schema } from 'effect';
+import { reminderOccurrence, type ReminderOccurrence } from './policy.ts';
+import { decodeReminderSettings, reminderSettingsInput } from './store.ts';
 
 export type ReminderRecoverySnapshot = {
   settings: { version: number; json: string } | null;
@@ -56,73 +57,34 @@ function parseRecoveryJson(value: unknown): unknown {
   }
 }
 
-const validSlots = (slots: unknown): slots is string[] =>
-  Array.isArray(slots) && slots.every(isLocalMinute) && new Set(slots).size === slots.length;
-
 function sqliteTimestamp(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value)) return false;
   const parsed = Date.parse(`${value.replace(' ', 'T')}Z`);
   return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 19).replace('T', ' ') === value;
 }
 
+const isOccurrence = Schema.is(reminderOccurrence);
+
 function validOccurrence(value: unknown, ownerId: string): value is ReminderOccurrence {
-  if (!value || typeof value !== 'object') return false;
-  const item = value as ReminderOccurrence;
-  return (
-    item.owner === ownerId &&
-    typeof item.id === 'string' &&
-    item.id.length > 0 &&
-    item.id === `${ownerId}:${item.localDate}:${item.slot}` &&
-    /^\d{4}-\d\d-\d\d$/.test(item.localDate) &&
-    isLocalMinute(item.slot) &&
-    isUtcInstant(item.instant)
-  );
+  return isOccurrence(value) && value.owner === ownerId && isUtcInstant(value.instant);
 }
 
-function validPolicy(value: unknown, ownerId: string): value is ReminderPolicy {
-  if (!value || typeof value !== 'object') return false;
-  const policy = value as ReminderPolicy;
-  if (
-    policy.owner !== ownerId ||
-    typeof policy.timeZone !== 'string' ||
-    !policy.timeZone.trim() ||
-    !Array.isArray(policy.weekdays) ||
-    !validSlots(policy.slots)
-  )
-    return false;
-  if (
-    policy.weekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6) ||
-    new Set(policy.weekdays).size !== policy.weekdays.length
-  )
-    return false;
-  return isTimeZone(policy.timeZone);
-}
+const decodeRecoverySettings = Schema.decodeUnknownOption(Schema.fromJsonString(reminderSettingsInput));
 
 function validSettings(json: string, ownerId: string): boolean {
-  const settings = parseRecoveryJson(json) as ReminderSettings | null;
-  if (
-    !settings ||
-    typeof settings !== 'object' ||
-    !validPolicy(settings.policy, ownerId) ||
-    typeof settings.paused !== 'boolean'
-  )
-    return false;
-  const { todayOverride, deferreds, deferred } = settings;
-  if (
-    todayOverride &&
-    (!/^\d{4}-\d\d-\d\d$/.test(todayOverride.localDate) || !validSlots(todayOverride.slots))
-  )
-    return false;
-  if (deferreds != null && typeof deferreds[Symbol.iterator] !== 'function') return false;
-  return [...(deferreds ?? []), ...(deferred ? [deferred] : [])].every((item) =>
-    Boolean(
-      item &&
-      validOccurrence(item.occurrence, ownerId) &&
-      isUtcInstant(item.dueAt) &&
-      Number.isInteger(item.generation) &&
-      item.generation > 0,
-    ),
+  if (typeof json !== 'string' || utf8Bytes(json) > MAX_BYTES) return false;
+  const parsed = decodeRecoverySettings(json);
+  if (Option.isNone(parsed) || parsed.value.policy.owner !== ownerId) return false;
+  const { deferred, deferreds = [] } = parsed.value;
+  // Validate both formats before normalization can discard a duplicate legacy singleton.
+  return [...deferreds, ...(deferred ? [deferred] : [])].every(
+    (item) =>
+      item.occurrence.owner === ownerId && isUtcInstant(item.occurrence.instant) && isUtcInstant(item.dueAt),
   );
+}
+
+function canonicalSettingsJson(json: string, ownerId: string): string {
+  return JSON.stringify(decodeReminderSettings(json, ownerId));
 }
 
 /** Read the complete bounded recovery state for one owner from a single SQLite read snapshot. */
@@ -261,12 +223,22 @@ export async function reconcileReminderRecovery(
   const snapshot = validateSnapshot(source, ownerId);
   if (!snapshot || !ownerId) return 'conflict';
   const { snapshot: current, raw } = await readReminderRecoveryState(db, ownerId);
-  const { settings, mutations, claims } = snapshot;
+  const { settings: sourceSettings, mutations, claims } = snapshot;
+  // Preserve the recovery envelope for compatibility, but never restore the legacy singleton.
+  const settings = sourceSettings && {
+    ...sourceSettings,
+    json:
+      JSON.parse(sourceSettings.json).deferred === undefined
+        ? sourceSettings.json
+        : canonicalSettingsJson(sourceSettings.json, ownerId),
+  };
   if (!settings) return current.settings ? 'conflict' : 'already-current';
   const currentVersion = current.settings?.version ?? 0;
   if (
     currentVersion > settings.version ||
-    (currentVersion === settings.version && current.settings?.json !== settings.json)
+    (currentVersion === settings.version &&
+      canonicalSettingsJson(current.settings!.json, ownerId) !==
+        canonicalSettingsJson(settings.json, ownerId))
   )
     return 'conflict';
   const sourceMutations = new Map(mutations.map(({ commandId, version }) => [commandId, version]));
@@ -274,7 +246,7 @@ export async function reconcileReminderRecovery(
     history.every(({ commandId, version }) => sourceMutations.get(commandId) === version);
   const isCurrent = (state: ReminderRecoverySnapshot) =>
     state.settings?.version === settings.version &&
-    state.settings.json === settings.json &&
+    canonicalSettingsJson(state.settings.json, ownerId) === canonicalSettingsJson(settings.json, ownerId) &&
     state.mutations.length === mutations.length &&
     mutationsMatch(state.mutations) &&
     state.claims.length === claims.length &&
@@ -317,11 +289,15 @@ export async function reconcileReminderRecovery(
         .prepare(`INSERT INTO reminder_settings(owner_id,version,settings_json) VALUES (?,?,?)
       ON CONFLICT(owner_id) DO UPDATE SET version=excluded.version, settings_json=excluded.settings_json
       WHERE reminder_settings.version=? AND reminder_settings.settings_json=?`)
-        .bind(ownerId, settings.version, settings.json, currentVersion, current.settings?.json ?? ''),
+        .bind(ownerId, settings.version, settings.json, currentVersion, raw.settings_json ?? ''),
     );
   }
   const guard = 'EXISTS (SELECT 1 FROM reminder_settings WHERE owner_id=? AND version=? AND settings_json=?)';
-  const guardBindings = [ownerId, settings.version, settings.json];
+  const guardBindings = [
+    ownerId,
+    settings.version,
+    currentVersion < settings.version ? settings.json : raw.settings_json,
+  ];
   statements.push(
     db
       .prepare(

@@ -1,3 +1,4 @@
+import { encodeBase64Url as encode, decodeBase64Url as decode } from '../encoding.ts';
 import { Option, Schema } from 'effect';
 import type { IntegrationProvider } from './launch.ts';
 
@@ -133,17 +134,6 @@ export type IntegrationGrantStore = {
     now: number,
   ): Promise<boolean>;
   failLinearRefresh(ownerId: string, revision: number, leaseToken: string, now: number): Promise<boolean>;
-};
-
-const encode = (bytes: Uint8Array): string => {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
-};
-const decode = (value: string): Uint8Array => {
-  const base64 = value.replaceAll('-', '+').replaceAll('_', '/');
-  const binary = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 };
 
 export async function importIntegrationGrantKey(value: string): Promise<CryptoKey | null> {

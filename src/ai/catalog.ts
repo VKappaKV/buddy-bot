@@ -1,3 +1,4 @@
+import { Option, Schema } from 'effect';
 import { cancelBody, readProviderBody, withinProviderDeadline } from '../provider-body.ts';
 import { isModelId } from './routes.ts';
 
@@ -17,27 +18,49 @@ function price(value: unknown): number | null {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
+const decodeCatalog = Schema.decodeUnknownOption(Schema.Struct({ data: Schema.Array(Schema.Unknown) }));
+const decodeModel = Schema.decodeUnknownOption(
+  Schema.Struct({
+    id: Schema.String.check(Schema.makeFilter(isModelId)),
+    supported_parameters: Schema.Array(Schema.String),
+    architecture: Schema.Struct({
+      input_modalities: Schema.Array(Schema.String),
+      output_modalities: Schema.Array(Schema.String),
+    }),
+    context_length: Schema.optionalKey(Schema.Unknown),
+    pricing: Schema.optionalKey(Schema.Unknown),
+  }),
+);
+const decodePricing = Schema.decodeUnknownOption(
+  Schema.Struct({
+    prompt: Schema.optionalKey(Schema.Unknown),
+    completion: Schema.optionalKey(Schema.Unknown),
+    request: Schema.optionalKey(Schema.Unknown),
+  }),
+);
+
 export function parseCatalog(payload: unknown): CatalogModel[] {
-  if (!payload || typeof payload !== 'object' || !('data' in payload) || !Array.isArray(payload.data))
-    throw new Error('Catalogo OpenRouter non valido.');
+  const catalog = decodeCatalog(payload);
+  if (Option.isNone(catalog)) throw new Error('Catalogo OpenRouter non valido.');
   const result: CatalogModel[] = [];
-  for (const { id, supported_parameters, context_length, pricing, architecture } of payload.data.filter(
-    (item) => item && typeof item === 'object',
-  )) {
+  for (const item of catalog.value.data) {
+    const parsed = decodeModel(item);
+    if (Option.isNone(parsed)) continue;
+    const { id, supported_parameters, context_length, architecture } = parsed.value;
     if (
-      typeof id !== 'string' ||
-      !isModelId(id) ||
-      !Array.isArray(supported_parameters) ||
       !supported_parameters.includes('structured_outputs') ||
-      !Array.isArray(architecture?.input_modalities) ||
       !architecture.input_modalities.includes('text') ||
-      !Array.isArray(architecture?.output_modalities) ||
       !architecture.output_modalities.includes('text')
     )
       continue;
+    const prices = decodePricing(parsed.value.pricing);
+    const pricing = Option.isSome(prices) ? prices.value : undefined;
     result.push({
       id,
-      context: Number.isSafeInteger(context_length) && context_length > 0 ? context_length : null,
+      context:
+        typeof context_length === 'number' && Number.isSafeInteger(context_length) && context_length > 0
+          ? context_length
+          : null,
       input: price(pricing?.prompt),
       output: price(pricing?.completion),
       request: pricing?.request === undefined ? 0 : price(pricing.request),

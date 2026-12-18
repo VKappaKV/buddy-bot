@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { aiAdminPath, serveAiAdmin } from '../src/ai/admin.ts';
+import { parseCatalog } from '../src/ai/catalog.ts';
 import { openRouterService } from '../src/ai/openrouter.ts';
 import { readAiRoute } from '../src/ai/routes.ts';
 import { classifyDiaryIntent } from '../src/diary/intent.ts';
@@ -152,4 +153,113 @@ it('sends recap text without owner or message IDs and restores only valid source
     text: 'Una giornata attiva.',
     facts: [{ type: 'activity', description: 'Una corsa', sourceNoteId: 'private-message' }],
   });
+});
+
+it('validates untrusted completion requests and provider envelopes before exposing results', async () => {
+  const fetch = vi.fn(async () => completion({ intent: 'today' }));
+  vi.stubGlobal('fetch', fetch);
+  const metrics = {};
+  const service = openRouterService(
+    'key',
+    'diary-intent',
+    {
+      model: model.id,
+      fallback_model: null,
+      strategy: 'balanced',
+    },
+    metrics,
+  );
+  for (const body of ['null', '{', '{"text":42}']) {
+    expect((await service.fetch('https://intent.internal', { body })).status).toBe(422);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  for (const payload of [
+    null,
+    { choices: {} },
+    { choices: [null] },
+    { choices: [{ finish_reason: 'length', message: { content: '{"intent":"save"}' } }] },
+    { choices: [{ finish_reason: 'stop', message: { content: '{"intent":"unknown"}' } }] },
+    { choices: [{ finish_reason: 'stop', message: { content: '{"intent":"save","extra":true}' } }] },
+  ]) {
+    fetch.mockImplementationOnce(async () => Response.json(payload));
+    expect((await service.fetch('https://intent.internal', { body: '{"text":"hello"}' })).status).toBe(422);
+  }
+  fetch.mockImplementationOnce(async () =>
+    completion(
+      { intent: 'save' },
+      {
+        model: 'unexpected/model',
+        usage: { cost: -1 },
+      },
+    ),
+  );
+  expect(await (await service.fetch('https://intent.internal', { body: '{"text":"hello"}' })).json()).toEqual(
+    { intent: 'save' },
+  );
+  expect(metrics).toEqual({});
+});
+
+it('decodes catalog rows independently and tolerates missing or corrupt optional pricing', () => {
+  expect(() => parseCatalog({ data: {} })).toThrow('Catalogo OpenRouter non valido.');
+  expect(
+    parseCatalog({
+      data: [
+        null,
+        4,
+        {},
+        { ...model, architecture: null },
+        { ...model, context_length: '4096', pricing: null },
+        {
+          ...model,
+          id: 'vendor/second',
+          context_length: 4096,
+          pricing: { prompt: ' ', completion: -1, request: '0' },
+        },
+      ],
+    }),
+  ).toEqual([
+    { id: model.id, context: null, input: null, output: null, request: 0 },
+    { id: 'vendor/second', context: 4096, input: null, output: null, request: 0 },
+  ]);
+});
+
+it('bounds the complete low-cost request by UTF-8 bytes and preserves unrestricted default routing', async () => {
+  const bodies: string[] = [];
+  const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+    bodies.push(String(init?.body));
+    return new Response(null, { status: 402 });
+  });
+  vi.stubGlobal('fetch', fetch);
+  const route = { model: model.id, fallback_model: null, strategy: 'balanced' as const };
+  const service = openRouterService('key', 'daily-summary', route, undefined, true);
+  const input = (text: string) => ({ body: JSON.stringify({ sources: [{ messageId: 'source', text }] }) });
+  const url = 'https://summary.internal';
+  for (const body of [
+    'null',
+    '{"sources":[{"text":"missing ID"}]}',
+    '{"sources":[{"messageId":"source","text":4}]}',
+  ]) {
+    expect((await service.fetch(url, { body })).status).toBe(422);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  expect((await service.fetch(url, input(''))).status).toBe(402);
+  const overhead = new TextEncoder().encode(bodies[0]).byteLength;
+  expect(JSON.parse(bodies[0]).provider.max_price).toEqual({ prompt: 0.2, completion: 0.8, request: 0 });
+  // Each accented character adds two UTF-8 bytes, while quotes and slashes add escaping overhead.
+  const prefix = String.raw`"\è`;
+  expect((await service.fetch(url, input(prefix))).status).toBe(402);
+  const prefixBytes = new TextEncoder().encode(bodies.at(-1)!).byteLength - overhead;
+  const exact = prefix + 'a'.repeat(64 * 1024 - overhead - prefixBytes);
+  expect((await service.fetch(url, input(exact))).status).toBe(402);
+  expect(new TextEncoder().encode(bodies.at(-1)!).byteLength).toBe(65536);
+  const admitted = fetch.mock.calls.length;
+  expect((await service.fetch(url, input(exact + 'a'))).status).toBe(413);
+  expect(fetch).toHaveBeenCalledTimes(admitted);
+  expect((await service.fetch(url, input('è'.repeat(40_000)))).status).toBe(413);
+  expect(fetch).toHaveBeenCalledTimes(admitted);
+
+  const unrestricted = openRouterService('key', 'daily-summary', route);
+  expect((await unrestricted.fetch(url, input('è'.repeat(40_000)))).status).toBe(402);
+  expect(new TextEncoder().encode(bodies.at(-1)!).byteLength).toBeGreaterThan(65536);
+  expect(JSON.parse(bodies.at(-1)!).provider).not.toHaveProperty('max_price');
 });
