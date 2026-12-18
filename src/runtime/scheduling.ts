@@ -1,5 +1,6 @@
 import { dispatchAiBudgetAlert } from '../ai/budget.ts';
 import { expireExecutions } from '../execution-log.ts';
+import { expireContext } from '../agent/context.ts';
 import { createDiaryIntentStore } from '../diary/intent.ts';
 import { runIntegrationEvidence } from '../integration/evidence/poll.ts';
 import { dispatchReminders } from '../reminder/dispatch.ts';
@@ -17,7 +18,10 @@ export async function handleScheduled(
   env: Env,
   ctx?: ExecutionContext,
 ): Promise<void> {
-  const cleanup = expireExecutions(env.DB).catch(() => console.warn('Buddy telemetry cleanup unavailable'));
+  const cleanup = Promise.all([
+    expireExecutions(env.DB).catch(() => console.warn('Buddy telemetry cleanup unavailable')),
+    expireContext(env.DB).catch(() => console.warn('Buddy context cleanup unavailable')),
+  ]);
   if (ctx) {
     try {
       ctx.waitUntil(cleanup);

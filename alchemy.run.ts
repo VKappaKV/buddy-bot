@@ -1,5 +1,7 @@
 import * as Cloudflare from '@alchemy.run/cloudflare';
+import { readFileSync } from 'node:fs';
 import { parseAiBudget } from './src/ai/budget.ts';
+import { isAgentModelId } from './src/ai/routes.ts';
 import * as Alchemy from 'alchemy';
 import { Config, Effect, Option, Redacted } from 'effect';
 
@@ -103,6 +105,16 @@ export default Alchemy.Stack(
       )
         return yield* Effect.die('BUDDY_AI_ADMIN_PASSWORD must contain 32–128 URL-safe characters.');
       diary[name] = setting.value;
+    }
+    if (!faults) {
+      const model = yield* Config.String('BUDDY_AGENT_MODEL').pipe(Config.withDefault(''));
+      if (model.trim()) {
+        if (!isAgentModelId(model.trim()) || !diary.BUDDY_OPENROUTER_API_KEY)
+          return yield* Effect.die('Buddy beta requires a provider/model ID and an OpenRouter key.');
+        diary.BUDDY_AGENT_MODEL = model.trim();
+        diary.BUDDY_AGENT_SOUL = readFileSync('./src/agent/Soul.md', 'utf8');
+        diary.BUDDY_AGENT_MEMORY = readFileSync('./src/agent/Memory.md', 'utf8');
+      }
     }
     for (const name of ['BUDDY_DIARY_TIME_ZONE', 'BUDDY_BRIEFING_MORNING', 'BUDDY_BRIEFING_EVENING']) {
       const value = yield* Config.option(Config.String(name));

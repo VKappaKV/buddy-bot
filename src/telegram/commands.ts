@@ -1,4 +1,6 @@
 import { aiBudgetStatus, aiEnabled, resumeAi, stopAi } from '../ai/budget.ts';
+import { changeMemory, readContext } from '../agent/context.ts';
+import { memoryCard } from './agent.ts';
 import { TelegramAdapter } from '@chat-adapter/telegram';
 import { type Chat, type SlashCommandEvent } from 'chat';
 import { localDay as diaryDayAt, zoneFormatter } from '../calendar.ts';
@@ -58,6 +60,10 @@ export function registerTelegramCommands(chat: Chat, env: Env, ctx?: ExecutionCo
   };
 
   onOwnerCommand('/ai_budget', () => aiBudgetStatus(env.DB, env));
+  onOwnerCommand('/ricordi', async ({ ownerId }, event) => {
+    const { memory } = await readContext(env.DB, ownerId);
+    await event.channel.post(memoryCard(memory));
+  });
   onOwnerCommand('/ai_pausa', async () => {
     if (env.BUDDY_AI_LIMITS === undefined) return 'I limiti AI di Buddy vanno attivati nella configurazione.';
     await stopAi(env.DB, 'manual');
@@ -172,7 +178,7 @@ export function registerTelegramCommands(chat: Chat, env: Env, ctx?: ExecutionCo
   onOwnerCommand('/oggi', ({ ownerId, sentAt }, { text }) =>
     todayDiaryReply(env, ownerId, diaryDayAt(sentAt, diaryTimeZone), diaryTimeZone, text.trim()),
   );
-  chat.onAction(['diary-today', 'diary-save'], async (event) => {
+  chat.onAction(['diary-today', 'diary-save', 'memory-keep', 'memory-skip', 'memory-drop'], async (event) => {
     const thread = event.thread;
     const telegram = event.adapter;
     if (!(telegram instanceof TelegramAdapter)) return;
@@ -185,6 +191,13 @@ export function registerTelegramCommands(chat: Chat, env: Env, ctx?: ExecutionCo
       return;
     if ((await telegramOwner(env)) !== ownerId) return;
     await observeExecution(env.DB, ctx, 'telegram', 'command', async (trace) => {
+      const action = event.actionId;
+      if (action === 'memory-keep' || action === 'memory-skip' || action === 'memory-drop') {
+        if (!env.BUDDY_AGENT_MODEL && action === 'memory-keep') return;
+        const reply = await trace.measure('Comando', () => changeMemory(env.DB, ownerId, messageId, action));
+        await trace.measure('Risposta', () => thread.post(reply));
+        return;
+      }
       await finishDiaryChoice(
         env,
         trace,

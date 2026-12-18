@@ -9,7 +9,12 @@ import {
   type RouteDiaryText,
   type DiaryTextDecision,
 } from '../diary/capture.ts';
-import { classifyDiaryIntent, createDiaryIntentStore } from '../diary/intent.ts';
+import {
+  classifyDiaryIntent,
+  createDiaryIntentStore,
+  readTelegramRoute,
+  type DiaryIntent,
+} from '../diary/intent.ts';
 import type { InferenceMetrics } from '../ai/openrouter.ts';
 import type { ExecutionTrace } from '../execution-log.ts';
 import { showTasks } from '../task/command.ts';
@@ -18,6 +23,7 @@ import { defaultDiaryTimeZone } from '../runtime/env.ts';
 import type { Env } from '../runtime/env.ts';
 import { encodeBase64Url, decodeBase64Url } from '../encoding.ts';
 import { telegramAiService } from './ai.ts';
+import { routeAgent } from './agent.ts';
 
 function encodeDiaryCursor(day: string, sentAt: number, messageId: string): string {
   return encodeBase64Url(new TextEncoder().encode(JSON.stringify({ d: day, s: sentAt, m: messageId })));
@@ -87,26 +93,34 @@ export function createDiaryTextRoute(
   voiceFence?: VoiceFence,
 ): RouteDiaryText {
   const store = createDiaryIntentStore(env.DB);
-  const decide = async ({
-    id,
-    userId,
-    text,
-    sentAt,
-    localDay,
-  }: Parameters<RouteDiaryText>[0]): Promise<DiaryTextDecision> => {
-    if (sentAt === undefined || !localDay) return { action: 'save' };
-    let record = await trace.measure('Lettura intento', () => store.read(userId, id));
+  const decide = async (message: Parameters<RouteDiaryText>[0]): Promise<DiaryTextDecision> => {
+    const { id, userId, text, sentAt, localDay } = message;
+    if (sentAt === undefined || !localDay)
+      return env.BUDDY_AGENT_MODEL ? { action: 'skip' } : { action: 'save' };
+    const previous = await trace.measure('Lettura intento', () => readTelegramRoute(env.DB, userId, id));
+    let record = previous.record;
     if (!record) {
-      const metrics: InferenceMetrics = {};
-      const classifier = await telegramAiService(env, 'diary-intent', env.DIARY_INTENT_CLASSIFIER, metrics);
-      if (!classifier || !(await admitAi(env.DB, env))) return { action: 'save' };
-      const intent = await trace.measure('Decisione', async (step) => {
-        const result = await classifyDiaryIntent(text, classifier, undefined, () => {
-          step.status = 'error';
+      let intent: DiaryIntent;
+      if (previous.turn) {
+        const { turn } = previous;
+        if (turn !== 'save' && turn !== 'today' && turn !== 'clarify') return { action: 'duplicate' };
+        intent = turn;
+      } else if (env.BUDDY_AGENT_MODEL) {
+        const decision = await routeAgent(env, trace, message, send, voiceFence);
+        if (typeof decision !== 'string') return decision;
+        intent = decision;
+      } else {
+        const metrics: InferenceMetrics = {};
+        const classifier = await telegramAiService(env, 'diary-intent', env.DIARY_INTENT_CLASSIFIER, metrics);
+        if (!classifier || !(await admitAi(env.DB, env))) return { action: 'save' };
+        intent = await trace.measure('Decisione', async (step) => {
+          const result = await classifyDiaryIntent(text, classifier, undefined, () => {
+            step.status = 'error';
+          });
+          Object.assign(step, metrics);
+          return result;
         });
-        Object.assign(step, metrics);
-        return result;
-      });
+      }
       record = await trace.measure('Salvataggio intento', () =>
         store.getOrCreate({
           ownerId: userId,

@@ -19,6 +19,7 @@ type Voice = {
 type Transcribe = (bytes: Uint8Array) => Promise<string>;
 export type DiaryTextDecision =
   | { action: 'save' }
+  | { action: 'duplicate' | 'paused' }
   | { action: 'reply'; send: () => Promise<unknown> }
   | { action: 'skip' };
 /** Legacy callback routes are normalized at the capture boundary. */
@@ -114,6 +115,11 @@ export const capture = Effect.fn('capture')(function* (
           ? { action: 'reply' as const, send: routed }
           : (routed ?? { action: 'save' as const });
       switch (decision.action) {
+        case 'duplicate':
+          // A concurrent delivery owns the terminal voice claim.
+          return;
+        case 'paused':
+          return yield* new VoiceFailure({ reason: 'paused' });
         case 'save':
           break;
         case 'skip':

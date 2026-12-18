@@ -5,6 +5,9 @@ import type { VoiceJob } from '../voice/job.ts';
 
 export interface Env extends IntegrationEnv, AiBudgetEnv {
   BUDDY_OPENROUTER_API_KEY?: string;
+  BUDDY_AGENT_MODEL?: string;
+  BUDDY_AGENT_SOUL?: string;
+  BUDDY_AGENT_MEMORY?: string;
   BUDDY_AI_ADMIN_PASSWORD?: string;
   DAILY_SUMMARIZER?: Fetcher;
   DIARY_INTENT_CLASSIFIER?: Fetcher;

@@ -27,6 +27,10 @@ export function isModelId(value: string) {
   );
 }
 
+export function isAgentModelId(model: string) {
+  return isModelId(model.toLowerCase()) && !/\/auto(:free)?$/iu.test(model);
+}
+
 export function parseRoute(model: string, fallback: string, strategy: string): AiRoute | null {
   if (!isModelId(model) || (fallback && (!isModelId(fallback) || fallback === model))) return null;
   if (!Object.hasOwn(aiStrategies, strategy)) return null;

@@ -101,6 +101,78 @@ const recapInstructions =
 
 export type InferenceMetrics = { model?: string; costUsd?: number };
 
+export async function openRouterCompletion(
+  apiKey: string,
+  route: AiRoute,
+  prompt: {
+    name: string;
+    instructions: string;
+    input: unknown;
+    schema: Record<string, unknown>;
+    maxTokens: number;
+  },
+  options: {
+    signal?: AbortSignal | null;
+    metrics?: InferenceMetrics;
+    lowCost: boolean;
+    boundInput?: boolean;
+    beforeFetch?: () => Promise<void>;
+  },
+) {
+  const { signal, metrics, lowCost } = options;
+  const body = JSON.stringify({
+    ...(route.fallback_model ? { models: [route.model, route.fallback_model] } : { model: route.model }),
+    provider: {
+      require_parameters: true,
+      data_collection: 'deny',
+      zdr: true,
+      ...(lowCost ? { max_price: { prompt: 0.2, completion: 0.8, request: 0 } } : {}),
+      ...(route.strategy === 'balanced' ? {} : { sort: route.strategy }),
+    },
+    max_tokens: prompt.maxTokens,
+    messages: [
+      { role: 'system', content: prompt.instructions },
+      { role: 'user', content: JSON.stringify(prompt.input) },
+    ],
+    response_format: {
+      type: 'json_schema',
+      json_schema: { name: prompt.name, strict: true, schema: prompt.schema },
+    },
+  });
+  if ((lowCost || options.boundInput) && new TextEncoder().encode(body).byteLength > 64 * 1024)
+    return { status: 413 };
+  if (options.beforeFetch) {
+    signal?.throwIfAborted();
+    await options.beforeFetch();
+  }
+  signal?.throwIfAborted();
+  const response = await fetch(openRouterApi + '/chat/completions', {
+    method: 'POST',
+    redirect: 'manual',
+    signal,
+    headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+    body,
+  });
+  if (!response.ok) {
+    cancelBody(response.body);
+    return { status: response.status };
+  }
+  const bytes = await readProviderBody(response.body, 128 * 1024, signal ?? undefined);
+  if (!bytes) return { status: 422 };
+  try {
+    const { choices, model, usage } = decodeCompletion(new TextDecoder().decode(bytes));
+    if (metrics) {
+      if (typeof model === 'string' && (model === route.model || model === route.fallback_model))
+        metrics.model = model;
+      const cost = decodeUsage(usage);
+      if (Option.isSome(cost)) metrics.costUsd = cost.value.cost;
+    }
+    return { status: 200, model, content: decodeChoice(choices[0]).message.content };
+  } catch {
+    return { status: 422 };
+  }
+}
+
 export function openRouterService(
   apiKey: string,
   use: AiUse,
@@ -119,60 +191,22 @@ export function openRouterService(
       } catch {
         return new Response(null, { status: 422 });
       }
-      const body = JSON.stringify({
-        ...(route.fallback_model ? { models: [route.model, route.fallback_model] } : { model: route.model }),
-        provider: {
-          require_parameters: true,
-          data_collection: 'deny',
-          zdr: true,
-          ...(lowCost ? { max_price: { prompt: 0.2, completion: 0.8, request: 0 } } : {}),
-          ...(route.strategy === 'balanced' ? {} : { sort: route.strategy }),
+      const { content, status } = await openRouterCompletion(
+        apiKey,
+        route,
+        {
+          name: isIntent ? 'diary_intent' : 'daily_summary',
+          instructions: isIntent ? intentInstructions : recapInstructions,
+          input: isIntent ? { text } : sources.map(({ text }, source) => ({ source, text })),
+          schema: isIntent ? intentSchema : recapSchema,
+          maxTokens: isIntent ? 256 : 4096,
         },
-        max_tokens: isIntent ? 256 : 4096,
-        messages: [
-          { role: 'system', content: isIntent ? intentInstructions : recapInstructions },
-          {
-            role: 'user',
-            content: isIntent
-              ? JSON.stringify({ text })
-              : JSON.stringify(sources.map(({ text }, source) => ({ source, text }))),
-          },
-        ],
-        response_format: {
-          type: 'json_schema',
-          json_schema: {
-            name: isIntent ? 'diary_intent' : 'daily_summary',
-            strict: true,
-            schema: isIntent ? intentSchema : recapSchema,
-          },
-        },
-      });
-      if (lowCost && new TextEncoder().encode(body).byteLength > 64 * 1024)
-        return new Response(null, { status: 413 });
-      const response = await fetch(openRouterApi + '/chat/completions', {
-        method: 'POST',
-        redirect: 'manual',
-        signal: init?.signal,
-        headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
-        body,
-      });
-      if (!response.ok) {
-        cancelBody(response.body);
-        return new Response(null, { status: response.status });
-      }
-      const bytes = await readProviderBody(response.body, 128 * 1024, init?.signal ?? undefined);
-      if (!bytes) return new Response(null, { status: 422 });
+        { signal: init?.signal, metrics, lowCost },
+      );
+      if (content === undefined) return new Response(null, { status });
       try {
-        const { choices, model, usage } = decodeCompletion(new TextDecoder().decode(bytes));
-        if (metrics) {
-          if (typeof model === 'string' && (model === route.model || model === route.fallback_model))
-            metrics.model = model;
-          const cost = decodeUsage(usage);
-          if (Option.isSome(cost)) metrics.costUsd = cost.value.cost;
-        }
-        const choice = decodeChoice(choices[0]);
-        if (isIntent) return Response.json(decodeIntentResult(choice.message.content));
-        const result = decodeSummaryResult(choice.message.content);
+        if (isIntent) return Response.json(decodeIntentResult(content));
+        const result = decodeSummaryResult(content);
         const facts = [];
         for (const item of result.facts.slice(0, 100)) {
           const parsed = decodeFact(item);

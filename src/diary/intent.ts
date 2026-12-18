@@ -136,6 +136,20 @@ function fromRow(row: Row, now: number): DiaryIntentRecord {
   };
 }
 
+// Read both receipts in one round trip. A beta conversation must stay out of
+// the journal on webhook replay, including after the beta has been disabled.
+export async function readTelegramRoute(db: D1Database, ownerId: string, messageId: string) {
+  const row = await db
+    .prepare(`SELECT d.*, b.kind AS turn
+    FROM (SELECT ? AS owner_id, ? AS message_id) AS m
+    LEFT JOIN diary_intents d USING(owner_id,message_id)
+    LEFT JOIN buddy_turns b USING(owner_id,message_id)`)
+    .bind(ownerId, messageId)
+    .first<{ turn: string | null }>();
+  const record = validatedRow(row);
+  return { record: record && fromRow(record, Date.now()), turn: row?.turn };
+}
+
 export function createDiaryIntentStore(db: Pick<D1Database, 'prepare'>): DiaryIntentStore {
   const columns = 'owner_id,message_id,intent,choice,text_payload,sent_at,local_day,created_at,expires_at';
   const readRow = async (ownerId: string, messageId: string) =>

@@ -20,6 +20,8 @@ pnpm install --frozen-lockfile
 
 ## Use Buddy on Telegram
 
+The optional [private agent beta](docs/buddy-agent-beta.md) uses one chat model for Buddy, its executor and its reviewer. Set `BUDDY_AGENT_MODEL` to opt in. In this mode a failed or paused AI decision leaves the text out of the diary. Use `/ricordi` to inspect or remove confirmed memories even while AI is paused.
+
 Send a text message to save a note. For voice notes, Buddy sends the audio to Whisper on Workers AI, saves the transcript in D1, and confirms the note in chat after the write succeeds. Buddy processes the audio in memory.
 
 | Command                                     | What it does                                                         |
