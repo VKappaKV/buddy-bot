@@ -1,7 +1,7 @@
 export const aiAdminPath = '/admin/ai';
 
 export const aiUses = {
-  'diary-intent': 'Interpretazione dei messaggi',
+  'diary-intent': 'Decision Model',
   'daily-summary': 'Riepilogo giornaliero',
 } as const;
 export type AiUse = keyof typeof aiUses;

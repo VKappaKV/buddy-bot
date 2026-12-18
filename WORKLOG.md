@@ -4,6 +4,10 @@
 
 Completare gli item di sviluppo aperti, aggiornare la roadmap Trello man mano che cambia lo stato e consegnare una vista di priorità, sviluppi futuri e valutazioni dei worker. La direzione pubblicata il 28 novembre definisce il percorso critico del MVP. Gli item storici e successivi restano visibili con le loro dipendenze.
 
+## Pipeline AI e Decision Model · 17 dicembre 2026
+
+Nella [scheda 3](docs/admin-tui.md#configurare-il-decision-model) la scelta del modello principale e della riserva dal catalogo OpenRouter aggiorna solo il ruolo selezionato. Il Decision Model riusa la rotta `diary-intent`. Il riepilogo mantiene `daily-summary`. In demo **F4** illustra il filtro su esempi sintetici con esiti ipotetici. Il filtro resta fuori dal Worker. Nessuna integrazione diretta con Gemini o modifica del pilota.
+
 ## Telemetria e vista Esecuzioni · 17 dicembre 2026
 
 Su `main` a `09299c7`, il working tree integra la scheda **5** con il Worker e D1. La migrazione [0026](migrations/0026_executions.sql) aggiunge il registro tecnico. Il Worker scrive le tracce in background e la TUI legge le ultime 50 degli ultimi sette giorni tramite `GET /admin/executions`. Il lavoro locale su sito, adapter Telegram e ottimizzazioni di acquisizione era già presente.

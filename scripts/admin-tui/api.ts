@@ -129,6 +129,7 @@ function readAdminState(value: unknown): AiAdminState {
       if (route === null) return [id, null];
       if (
         !isObject(route) ||
+        (route.provider !== undefined && route.provider !== 'openrouter') ||
         typeof route.model !== 'string' ||
         typeof route.strategy !== 'string' ||
         (route.fallback_model !== null && typeof route.fallback_model !== 'string')

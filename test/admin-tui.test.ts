@@ -4,10 +4,78 @@ import { createAdminApi } from '../scripts/admin-tui/api.ts';
 import { createAdminView } from '../scripts/admin-tui/view.ts';
 import type { AiAdminState } from '../src/ai/routes.ts';
 import { demoApi } from '../scripts/admin-tui/demo.ts';
+import { decisionSignals } from '../scripts/admin-tui/decision-preview.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+it('keeps only known signals in the local preview, including negation', () => {
+  expect(decisionSignals('NON salvare il numero di Sara +39 333 1234567')).toEqual([
+    'NEGA',
+    'SALVA',
+    '[DATO]',
+  ]);
+  expect(decisionSignals('Mostrami le attività di Marco')).toEqual(['LEGGI', 'ATTIVITÀ', '[DATO]']);
+});
+
+it.each([
+  [54, 22],
+  [80, 24],
+])('previews locally and configures only the Decision Model at %ix%i', async (columns, rows) => {
+  const api = demoApi();
+  const previous = await api.control();
+  const write = vi.spyOn(api, 'write');
+  const catalog = vi.spyOn(api, 'catalog');
+  const view = createAdminView(api, () => undefined, true);
+  const app = createTestApp({ ...view.options, columns, rows });
+  const screen = () => {
+    app.settle();
+    return app.screen().join('\n');
+  };
+  try {
+    app.press('3');
+    await vi.waitFor(() => expect(screen()).toContain('Decision Model'));
+    app.press('f4');
+    expect(screen()).toContain('Nessun invio al modello');
+    expect(screen()).toContain('LEGGI · NOTE · OGGI');
+    app.press('down');
+    expect(screen()).toContain('LEGGI · ATTIVITÀ');
+    app.press('down');
+    expect(screen()).toContain('SALVA · NOTE · [DATO]');
+    app.press('escape');
+    expect(catalog).not.toHaveBeenCalled();
+    app.press('enter');
+    app.press('f2');
+    await vi.waitFor(() => expect(screen()).toContain('example/model-context'));
+    app.press('down');
+    app.press('enter');
+    expect(screen()).toContain('example/model-fallback');
+    app.press('f2');
+    await vi.waitFor(() => expect(screen()).toContain('example/model-context'));
+    app.press('/');
+    app.type('reasoning');
+    expect(screen()).toContain('example/model-reasoning');
+    app.press('enter');
+    app.press('f5');
+    app.press('f6');
+    expect(screen()).toContain('Conferma per Decision Model');
+    expect(screen()).toContain('OpenRouter riceve testo e trascrizioni.');
+    expect(write).not.toHaveBeenCalled();
+    app.press('enter');
+    await vi.waitFor(() => expect(screen()).toContain('Configurazione aggiornata.'));
+    expect((await api.control()).routes).toEqual({
+      'diary-intent': {
+        model: 'example/model-fallback',
+        fallback_model: 'example/model-reasoning',
+        strategy: 'latency',
+      },
+      'daily-summary': previous.routes['daily-summary'],
+    });
+  } finally {
+    view.stop();
+  }
 });
 
 it('scopes live usage to Buddy, sums endpoints by model and isolates Cloudflare failures', async () => {

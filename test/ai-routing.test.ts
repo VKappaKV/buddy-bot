@@ -68,6 +68,9 @@ it('allows only the admin to save a catalog route and uses the selected models a
 
     expect((await serve(new Request(url))).status).toBe(401);
     expect((await submit(form, 'https://other.test')).status).toBe(403);
+    const unsupported = new URLSearchParams(form);
+    unsupported.set('provider', 'unknown');
+    expect((await submit(unsupported)).status).toBe(400);
     expect(await readAiRoute(db, 'diary-intent')).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
 

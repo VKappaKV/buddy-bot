@@ -10,11 +10,12 @@ import {
   type Frame,
 } from 'tui';
 import { aiStrategies, aiUses, parseRoute, type AiAdminState, type AiUse } from '../../src/ai/routes.ts';
+import { decisionExamples, decisionSignals } from './decision-preview.ts';
 import type { AdminApi, CatalogModel, DailyUsage, Infra, ModelUsage, Usage, WindowDays } from './api.ts';
 import type { Execution } from '../../src/executions.ts';
 
-const tabs = ['Infrastruttura', 'Uso modelli', 'Control plane', 'Catalogo', 'Esecuzioni'];
-const shortTabs = ['Infra', 'Uso', 'Rotte', 'Catalogo', 'Esec.'];
+const tabs = ['Infrastruttura', 'Uso modelli', 'Pipeline AI', 'Catalogo', 'Esecuzioni'];
+const shortTabs = ['Infra', 'Uso', 'AI', 'Catalogo', 'Esec.'];
 const uses = Object.keys(aiUses) as AiUse[];
 const strategies = Object.keys(aiStrategies) as (keyof typeof aiStrategies)[];
 const periods = [1, 7, 30] as const;
@@ -43,6 +44,10 @@ const periodLabel = (days: WindowDays) => (days === 1 ? 'Ieri UTC' : `Ultimi ${d
 const display = (value: string) => value.replace(/\p{Cc}|\p{Cf}/gu, ' ');
 
 type Draft = { model: string; fallback: string; strategy: keyof typeof aiStrategies };
+
+function draftRoute(draft: Draft) {
+  return parseRoute(draft.model.trim(), draft.fallback.trim(), draft.strategy);
+}
 type Area = Frame['rect'];
 type Style = Parameters<Frame['styles']['style']>[0];
 
@@ -175,6 +180,19 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
   let filter = '';
   let searching = false;
   const use = () => uses[selected];
+  let previewExample: number | undefined;
+  let catalogIndex = 0;
+  const filteredCatalog = () =>
+    (catalog ?? []).filter(({ id }) => id.toLowerCase().includes(filter.trim().toLowerCase()));
+
+  function backToRole(frame: Frame) {
+    tab = 2;
+    searching = false;
+    offset = 0;
+    reading?.abort();
+    report('');
+    schedule(frame);
+  }
 
   function paginate(frame: Frame, count: number, header: number, pitch = 1) {
     rowCount = count;
@@ -200,7 +218,11 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
   }
 
   async function load(frame: Frame, background = false) {
-    if (busy || (tab === 2 && (draft || confirm))) {
+    if (
+      busy ||
+      (tab === 2 && (draft || confirm || previewExample !== undefined)) ||
+      (background && tab === 3 && draft)
+    ) {
       schedule(frame);
       return;
     }
@@ -274,10 +296,7 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
   }
 
   async function write(frame: Frame, action: 'save' | 'restore') {
-    const route =
-      action === 'save' && draft
-        ? parseRoute(draft.model.trim(), draft.fallback.trim(), draft.strategy)
-        : null;
+    const route = action === 'save' && draft ? draftRoute(draft) : null;
     if (action === 'save' && !route) {
       report('Controlla gli ID e usa un modello di riserva diverso.', true);
       return;
@@ -522,7 +541,12 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
   }
 
   function catalogView(frame: Frame) {
-    line(frame, 6, 'OpenRouter  ·  output strutturato e ZDR', frame.theme.heading);
+    line(
+      frame,
+      6,
+      draft ? aiUses[use()] + '  ·  OpenRouter' : 'OpenRouter  ·  output strutturato e ZDR',
+      frame.theme.heading,
+    );
     if (!catalog)
       return line(frame, 8, busy ? 'Caricamento…' : 'Catalogo non disponibile.', frame.theme.muted);
     const search = box(frame, { x: 2, y: 8, rows: 3, columns: frame.rect.columns - 4 }, 'Ricerca', searching);
@@ -540,6 +564,7 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
           onValueChange: (value) => {
             filter = value.slice(0, 160);
             offset = 0;
+            catalogIndex = 0;
           },
         },
         (input) => Input.Field(input, { ...search, x: search.x + 1, columns: search.columns - 2 }),
@@ -554,10 +579,32 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
         frame.theme.muted,
       );
     }
-    const models = catalog.filter(({ id }) => id.toLowerCase().includes(filter.trim().toLowerCase()));
+    const models = filteredCatalog();
     if (!models.length) return line(frame, 12, 'Nessun modello corrispondente.');
     const header = 12;
     const rate = (value: number | null) => (value === null ? '—' : usd.format(value * 1_000_000));
+    if (draft) {
+      paginate(frame, models.length, header);
+      catalogIndex = Math.min(catalogIndex, models.length - 1);
+      offset = Math.max(catalogIndex - pageSize + 1, Math.min(offset, catalogIndex));
+      line(frame, header, '↑↓  Modello · prezzi in/out per 1M token (USD)', frame.theme.muted);
+      rule(frame, 2, header + 1, frame.rect.columns - 4);
+      models.slice(offset, offset + pageSize).forEach((model, index) => {
+        const selected = index + offset === catalogIndex;
+        const prices = rate(model.input) + ' / ' + rate(model.output);
+        const width = frame.rect.columns - widthOf(prices) - 7;
+        put(
+          frame,
+          2,
+          header + 2 + index,
+          width,
+          (selected ? '▸ ' : '  ') + model.id,
+          selected ? frame.theme.highlight : ink,
+        );
+        put(frame, width + 5, header + 2 + index, widthOf(prices), prices, frame.theme.muted);
+      });
+      return;
+    }
     if (frame.rect.columns < 78) {
       paginate(frame, models.length, header, 2);
       line(frame, header, 'Prezzi per milione di token', frame.theme.muted);
@@ -707,13 +754,44 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
   }
 
   function controlView(frame: Frame) {
-    line(frame, 6, `Worker  ·  ${api.target}`, frame.theme.heading);
+    if (previewExample !== undefined) {
+      const sample = decisionExamples[previewExample];
+      line(
+        frame,
+        6,
+        `Esempio ${previewExample + 1}/${decisionExamples.length}  ·  Nessun invio al modello`,
+        frame.theme.heading,
+      );
+      const inner = box(
+        frame,
+        { x: 2, y: 7, columns: frame.rect.columns - 4, rows: 12 },
+        'Decision Model · Simulazione locale',
+        true,
+      );
+      const x = inner.x + 1;
+      const width = inner.columns - 2;
+      panelText(frame, x, 8, width, 'Messaggio di esempio', frame.theme.muted);
+      panelText(frame, x, 9, width, sample.text, frame.theme.heading);
+      panelText(frame, x, 11, width, 'Cosa vedrebbe il modello', frame.theme.muted);
+      panelText(frame, x, 12, width, decisionSignals(sample.text).join(' · '), accent);
+      panelText(frame, x, 14, width, 'Decisione ipotetica', frame.theme.muted);
+      panelText(frame, x, 15, width, sample.action, frame.theme.heading);
+      panelText(frame, x, 17, width, sample.reason);
+      return;
+    }
+    line(
+      frame,
+      6,
+      control && !control.hasApiKey ? 'OpenRouter non configurato sul Worker' : `Worker  ·  ${api.target}`,
+      frame.theme.heading,
+    );
+    if (draft && !confirm) line(frame, 7, 'F2  Scegli dal catalogo OpenRouter', frame.theme.muted);
+    else if (!confirm && use() === 'diary-intent')
+      line(frame, 7, 'F4  Simula il filtro privacy in locale', frame.theme.muted);
     if (!control) return;
-    if (!control.hasApiKey)
-      line(frame, 7, 'Chiave OpenRouter del Worker da configurare.', frame.theme.destructive);
     const area = { x: 2, y: 8, columns: frame.rect.columns - 4, rows: 11 };
     if (confirm) {
-      const inner = box(frame, { ...area, rows: 8 }, 'Rivedi modifica', true);
+      const inner = box(frame, { ...area, rows: 10 }, 'Rivedi modifica', true);
       const x = inner.x + 1;
       const width = inner.columns - 2;
       panelText(frame, x, 10, width, `Conferma per ${aiUses[use()]}`, frame.theme.heading);
@@ -721,14 +799,25 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
         panelText(frame, x, 12, width, `Attiva     ${draft.model.trim()}`);
         panelText(frame, x, 13, width, `Riserva    ${draft.fallback.trim() || '—'}`);
         panelText(frame, x, 14, width, `Strategia  ${aiStrategies[draft.strategy]}`);
+        panelText(
+          frame,
+          x,
+          16,
+          width,
+          use() === 'diary-intent'
+            ? 'OpenRouter riceve testo e trascrizioni.'
+            : 'OpenRouter riceve le note da riassumere.',
+          frame.theme.heading,
+        );
       } else {
         panelText(frame, x, 12, width, 'Ripristina il percorso predefinito.');
       }
       return;
     }
+
     if (draft) {
       const activeDraft = draft;
-      const inner = box(frame, area, aiUses[use()]);
+      const inner = box(frame, area, aiUses[use()] + ' · OpenRouter');
       const x = inner.x + 1;
       const width = inner.columns - 2;
       const field = (name: 'model' | 'fallback', label: string, y: number) => {
@@ -759,7 +848,7 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
     }
     const wide = frame.rect.columns >= 78;
     const listWidth = wide ? Math.max(34, Math.floor(area.columns * 0.39)) : area.columns;
-    const list = box(frame, { ...area, columns: listWidth, rows: wide ? 9 : 5 }, 'Funzioni');
+    const list = box(frame, { ...area, columns: listWidth, rows: wide ? 9 : 5 }, 'Ruoli della pipeline');
     for (const [index, id] of uses.entries()) {
       const route = control.routes[id];
       const y = list.y + (wide ? 1 + index * 3 : index);
@@ -783,7 +872,7 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
           x + 2,
           y + 1,
           width - 2,
-          route && control.hasApiKey ? 'OpenRouter' : 'Percorso predefinito',
+          route ? 'OpenRouter' : 'Percorso predefinito',
           frame.theme.muted,
         );
       }
@@ -801,8 +890,17 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
     const width = details.columns - 2;
     if (!route) {
       panelText(frame, x, y, width, 'Percorso predefinito', frame.theme.heading);
+      panelText(
+        frame,
+        x,
+        y + 1,
+        width,
+        use() === 'diary-intent' ? 'Interpretazione dei messaggi' : 'Sintesi delle annotazioni',
+        frame.theme.muted,
+      );
       return;
     }
+
     panelText(
       frame,
       x,
@@ -879,39 +977,53 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
               ['Invio', 'conferma'],
               ['Esc', 'annulla'],
             ]
-          : draft
+          : previewExample !== undefined
             ? [
-                ['Tab', 'campo'],
-                ['F5', 'strategia'],
-                ['F6', 'salva'],
-                ['Esc', 'annulla'],
+                ['↑↓', 'esempio'],
+                ['Esc', 'indietro'],
               ]
-            : searching
-              ? [['Invio / Esc', 'chiude ricerca']]
-              : tab === 4
-                ? executionDetail
-                  ? [
-                      ['Esc', 'elenco'],
-                      ['↑↓', 'scorri fasi'],
-                    ]
-                  : [['Invio', 'dettaglio'], ['↑↓', 'seleziona'], ...common]
-                : tab === 2 && control
-                  ? [
-                      ['↑↓', 'funzione'],
-                      ...(control.hasApiKey ? [['Invio', 'modifica']] : []),
-                      ...(control.routes[use()] ? [['F7', 'ripristina']] : []),
-                      ...common,
-                    ]
-                  : tab === 1
-                    ? [
-                        ['V', showModelTable ? 'grafici' : 'tabella'],
-                        ['P', 'periodo'],
-                        ...(showModelTable ? [['↑↓', 'scorri']] : []),
-                        ...common,
-                      ]
-                    : tab === 3 && catalog
-                      ? [['/', 'cerca'], ['↑↓', 'scorri'], ...common]
-                      : common;
+            : tab === 3 && draft
+              ? searching
+                ? [['Invio / Esc', 'chiude ricerca']]
+                : [
+                    ['/', 'cerca'],
+                    ['Invio', 'principale'],
+                    ['F5', 'riserva'],
+                    ['Esc', 'torna'],
+                  ]
+              : draft
+                ? [
+                    ['Tab', 'campo'],
+                    ['F5', 'strategia'],
+                    ['F6', 'salva'],
+                    ['Esc', 'annulla'],
+                  ]
+                : searching
+                  ? [['Invio / Esc', 'chiude ricerca']]
+                  : tab === 4
+                    ? executionDetail
+                      ? [
+                          ['Esc', 'elenco'],
+                          ['↑↓', 'scorri fasi'],
+                        ]
+                      : [['Invio', 'dettaglio'], ['↑↓', 'seleziona'], ...common]
+                    : tab === 2 && control
+                      ? [
+                          ['↑↓', 'ruolo'],
+                          ...(control.hasApiKey ? [['Invio', 'modifica']] : []),
+                          ...(control.routes[use()] ? [['F7', 'ripristina']] : []),
+                          ...common,
+                        ]
+                      : tab === 1
+                        ? [
+                            ['V', showModelTable ? 'grafici' : 'tabella'],
+                            ['P', 'periodo'],
+                            ...(showModelTable ? [['↑↓', 'scorri']] : []),
+                            ...common,
+                          ]
+                        : tab === 3 && catalog
+                          ? [['/', 'cerca'], ['↑↓', 'scorri'], ...common]
+                          : common;
       let hintX = 2;
       for (const [key, label] of hints) {
         const keyWidth = key ? widthOf(key) + 1 : 0;
@@ -930,6 +1042,8 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
           executionDetail = undefined;
           offset = 0;
         } else if (searching) searching = false;
+        else if (previewExample !== undefined) previewExample = undefined;
+        else if (tab === 3 && draft) backToRole(frame);
         else if (confirm) confirm = undefined;
         else if (draft) draft = undefined;
         else quit();
@@ -944,13 +1058,48 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
         }
         return true;
       }
+      if (previewExample !== undefined) {
+        if (key.name === 'up' || key.name === 'down') {
+          const count = decisionExamples.length;
+          previewExample = (previewExample + count + (key.name === 'up' ? -1 : 1)) % count;
+        }
+        return true;
+      }
+      if (tab === 2 && !draft && use() === 'diary-intent' && key.name === 'f4' && key.alone) {
+        previewExample = 0;
+        return true;
+      }
+      if (tab === 3 && draft) {
+        if (key.text === '/' && catalog) searching = true;
+        if (key.name === 'enter' || key.name === 'f5') {
+          const chosen = filteredCatalog()[catalogIndex];
+          if (chosen) {
+            if (key.name === 'enter') draft.model = chosen.id;
+            else draft.fallback = chosen.id;
+            backToRole(frame);
+          }
+        }
+        const move = { up: -1, down: 1, pageup: -pageSize, pagedown: pageSize };
+        const delta = move[key.name as keyof typeof move];
+        if (delta) catalogIndex = Math.max(0, Math.min(catalogIndex + delta, rowCount - 1));
+        return true;
+      }
       if (draft) {
+        if (key.name === 'f2' && key.alone) {
+          tab = 3;
+          catalog = undefined;
+          catalogIndex = 0;
+          filter = '';
+          offset = 0;
+          void load(frame);
+          return true;
+        }
         if (key.name === 'f5') {
           draft.strategy = strategies[(strategies.indexOf(draft.strategy) + 1) % strategies.length];
           return true;
         }
         if (key.name === 'f6' && key.alone) {
-          if (parseRoute(draft.model.trim(), draft.fallback.trim(), draft.strategy)) confirm = 'save';
+          if (draftRoute(draft)) confirm = 'save';
           else report('Controlla gli ID e usa un modello di riserva diverso.', true);
           return true;
         }

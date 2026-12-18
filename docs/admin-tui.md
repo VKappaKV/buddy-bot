@@ -13,14 +13,22 @@ pnpm admin:tui --demo
 
 In Windows Terminal, se la palette non compare, prova `pnpm admin:tui --demo --color`. La demo usa dati simulati, aggiorna i contatori automaticamente e conserva le modifiche di routing solo per la sessione corrente.
 
-| Tasto   | Vista e azioni                                                                                                                                                                                                   |
-| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1**   | Infrastruttura. Controlla richieste ed errori del Worker, query e righe D1 e messaggi in attesa nelle due code.                                                                                                  |
-| **2**   | Uso modelli. **P** cambia periodo tra 1, 7 e 30 giorni UTC conclusi. **V** alterna grafici e tabella.                                                                                                            |
-| **3**   | Control plane. **↑/↓** seleziona la funzione. **Invio** apre la modifica, **F5** cambia strategia e **F6** apre il riepilogo da confermare con **Invio**. **F7** propone il ripristino del percorso predefinito. |
-| **4**   | Catalogo e prezzi. **/** cerca per ID, ad esempio `reasoning`.                                                                                                                                                   |
-| **5**   | Esecuzioni. **↑/↓** seleziona una traccia, **Invio** apre le fasi, **PgSu/PgGiù** scorre e **Esc** torna all’elenco.                                                                                             |
-| **Esc** | Chiude la ricerca, annulla la modifica o, dalla vista principale, esce.                                                                                                                                          |
+| Tasto   | Vista e azioni                                                                                                                                                         |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1**   | Infrastruttura. Controlla richieste ed errori del Worker, query e righe D1 e messaggi in attesa nelle due code.                                                        |
+| **2**   | Uso modelli. **P** cambia periodo tra 1, 7 e 30 giorni UTC conclusi. **V** alterna grafici e tabella.                                                                  |
+| **3**   | Pipeline AI. **↑/↓** seleziona il ruolo. **Invio** apre la modifica, **F4** mostra gli esempi del Decision Model e **F7** propone il ripristino del ruolo selezionato. |
+| **4**   | Catalogo e prezzi. **/** cerca per ID, ad esempio `reasoning`.                                                                                                         |
+| **5**   | Esecuzioni. **↑/↓** seleziona una traccia, **Invio** apre le fasi, **PgSu/PgGiù** scorre e **Esc** torna all’elenco.                                                   |
+| **Esc** | Chiude la ricerca, annulla la modifica o, dalla vista principale, esce.                                                                                                |
+
+## Configurare il Decision Model
+
+Nella scheda **3** seleziona **Decision Model** e premi **Invio**. Inserisci gli ID a mano oppure premi **F2** per aprire il catalogo OpenRouter. Usa **/** per cercare, **Invio** per chiudere la ricerca e **↑/↓** per scegliere una riga. **Invio** assegna il modello principale e **F5** la riserva. Entrambi riportano alla bozza.
+
+Nella bozza **F5** cambia strategia, **F6** apre la verifica e **Invio** conferma. La scelta vale per la classificazione dei messaggi e delle trascrizioni (`diary-intent`). Il riepilogo giornaliero (`daily-summary`) mantiene la propria configurazione.
+
+**Privacy.** Una rotta OpenRouter attiva per il Decision Model invia al servizio il testo del messaggio o della trascrizione da classificare. Per vedere come funzionerebbe un filtro, premi **F4** sul ruolo prima di aprire la modifica e scorri con **↑/↓**. La TUI trasforma esempi fittizi in categorie e mostra decisioni illustrative. La simulazione non chiama modelli, non modifica la rotta e non filtra il traffico reale.
 
 ## Leggere una traccia
 
