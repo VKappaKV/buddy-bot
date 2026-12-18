@@ -11,15 +11,34 @@ import {
 } from 'tui';
 import { aiStrategies, aiUses, parseRoute, type AiAdminState, type AiUse } from '../../src/ai/routes.ts';
 import type { AdminApi, CatalogModel, DailyUsage, Infra, ModelUsage, Usage, WindowDays } from './api.ts';
+import type { Execution } from '../../src/executions.ts';
 
-const tabs = ['Infrastruttura', 'Uso modelli', 'Control plane', 'Catalogo'];
-const shortTabs = ['Infra', 'Modelli', 'Controlli', 'Catalogo'];
+const tabs = ['Infrastruttura', 'Uso modelli', 'Control plane', 'Catalogo', 'Esecuzioni'];
+const shortTabs = ['Infra', 'Uso', 'Rotte', 'Catalogo', 'Esec.'];
 const uses = Object.keys(aiUses) as AiUse[];
 const strategies = Object.keys(aiStrategies) as (keyof typeof aiStrategies)[];
 const periods = [1, 7, 30] as const;
-const refreshMs = [10_000, 30_000, 15_000, 300_000] as const;
+const refreshMs = [10_000, 30_000, 15_000, 300_000, 10_000] as const;
 const number = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 });
 const usd = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'USD', maximumFractionDigits: 5 });
+const stepPrice = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 8 });
+const executionTime = new Intl.DateTimeFormat('it-IT', {
+  day: '2-digit',
+  month: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+const outcomes = {
+  ok: 'OK',
+  error: 'Errore',
+  queued: 'In coda',
+  retry: 'Riprova',
+  deferred: 'Rinviata',
+  skipped: 'Saltata',
+};
+const inputs = { text: 'Testo', voice: 'Vocale', command: 'Comando', summary: 'Sintesi' };
 const periodLabel = (days: WindowDays) => (days === 1 ? 'Ieri UTC' : `Ultimi ${days} giorni completi UTC`);
 const display = (value: string) => value.replace(/\p{Cc}|\p{Cf}/gu, ' ');
 
@@ -141,6 +160,9 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
   let showModelTable = false;
   let control: AiAdminState | undefined;
   let catalog: CatalogModel[] | undefined;
+  let executions: Execution[] | undefined;
+  let executionIndex = 0;
+  let executionDetail: Execution | undefined;
   let draft: Draft | undefined;
   let confirm: 'save' | 'restore' | undefined;
   let busy = false;
@@ -218,6 +240,17 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
         const next = await api.catalog(signal);
         if (signal.aborted) return;
         catalog = [...next].sort((a, b) => a.id.localeCompare(b.id));
+      }
+      if (currentTab === 4) {
+        const next = await api.executions(signal);
+        if (signal.aborted) return;
+        const selectedId = executions?.[executionIndex]?.id;
+        if (executionIndex > 0 || executionDetail)
+          executionIndex = Math.max(
+            0,
+            next.findIndex((entry) => entry.id === selectedId),
+          );
+        executions = next;
       }
       lastRead = new Date().toLocaleTimeString('it-IT', { hour12: false });
       report(note ? `${note} · lettura ${lastRead}` : `Aggiornato alle ${lastRead}`, Boolean(note));
@@ -561,6 +594,118 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
     );
   }
 
+  function executionsView(frame: Frame) {
+    const width = frame.rect.columns - 4;
+    const active = executionDetail;
+    if (active) {
+      const parent = active.parentId ? '  ·  Origine ' + active.parentId.slice(0, 8) : '';
+      line(frame, 6, 'Traccia ' + active.id.slice(0, 8) + parent, frame.theme.heading);
+      line(
+        frame,
+        7,
+        [executionTime.format(active.startedAt), active.channel, inputs[active.input]].join('  ·  '),
+        frame.theme.muted,
+      );
+      const summary = [outcomes[active.status], number.format(active.durationMs) + ' ms'];
+      if (active.intent) summary.push('Intento ' + active.intent);
+      line(frame, 8, summary.join('  ·  '), active.status === 'error' ? frame.theme.destructive : accent);
+      if (!active.steps.length) return line(frame, 10, 'Nessuna fase registrata.', frame.theme.muted);
+      const rows: { label: string; style: Style; duration?: number; price?: string }[] = [];
+      for (const step of active.steps) {
+        const failedStep = step.status === 'error';
+        const price =
+          step.costUsd === undefined
+            ? '—'
+            : step.costUsd > 0 && step.costUsd < 1e-8
+              ? '<0,00000001'
+              : stepPrice.format(step.costUsd);
+        rows.push({
+          label: (failedStep ? '× ' : '✓ ') + step.name,
+          style: failedStep ? frame.theme.destructive : ink,
+          duration: step.durationMs,
+          price,
+        });
+        if (step.model) rows.push({ label: '  ↳ ' + step.model, style: frame.theme.muted });
+      }
+      const durationX = width - 25;
+      line(frame, 10, 'Fase', frame.theme.muted);
+      put(frame, durationX, 10, 12, 'Durata'.padStart(12), frame.theme.muted);
+      put(frame, width - 11, 10, 13, 'Costo USD'.padStart(13), frame.theme.muted);
+      rule(frame, 2, 11, width);
+      paginate(frame, rows.length, 10);
+      rows.slice(offset, offset + pageSize).forEach((row, i) => {
+        const y = 12 + i;
+        if (row.duration === undefined) return line(frame, y, row.label, row.style);
+        put(frame, 2, y, 22, row.label, row.style);
+        if (durationX > 28)
+          put(
+            frame,
+            25,
+            y,
+            durationX - 26,
+            bar(row.duration, Math.max(active.durationMs, row.duration), durationX - 26),
+            row.style === ink ? accent : row.style,
+          );
+        put(frame, durationX, y, 12, (number.format(row.duration) + ' ms').padStart(12), row.style);
+        put(frame, width - 11, y, 13, (row.price ?? '').padStart(13), row.style);
+      });
+      return;
+    }
+    line(frame, 6, 'Esecuzioni recenti', frame.theme.heading);
+    if (!executions)
+      return line(
+        frame,
+        8,
+        failed ? status : 'Caricamento…',
+        failed ? frame.theme.destructive : frame.theme.muted,
+      );
+    if (!executions.length) return line(frame, 8, 'Nessuna esecuzione registrata.', frame.theme.muted);
+    const wide = width >= 68;
+    const rowText = (
+      date: string,
+      channel: string,
+      input: string,
+      status: string,
+      time: string,
+      id: string,
+    ) =>
+      [
+        date.padEnd(wide ? 16 : 9),
+        channel.padEnd(10),
+        input.padEnd(9),
+        status.padEnd(9),
+        time.padStart(10),
+        wide ? '   ' + id : '',
+      ].join('');
+    line(
+      frame,
+      8,
+      '  ' + rowText(wide ? 'Data e ora' : 'Ora', 'Canale', 'Input', 'Esito', 'Durata', 'Traccia'),
+      frame.theme.muted,
+    );
+    rule(frame, 2, 9, width);
+    paginate(frame, executions.length, 8);
+    offset = Math.max(executionIndex - pageSize + 1, Math.min(offset, executionIndex));
+    executions.slice(offset, offset + pageSize).forEach((item, index) => {
+      const current = executionIndex === offset + index;
+      const date = executionTime.format(item.startedAt);
+      const row = rowText(
+        wide ? date : date.slice(-8),
+        item.channel,
+        inputs[item.input],
+        outcomes[item.status],
+        number.format(item.durationMs) + ' ms',
+        item.id.slice(0, 8),
+      );
+      line(
+        frame,
+        10 + index,
+        (current ? '▸ ' : '  ') + row,
+        current ? frame.theme.highlight : item.status === 'error' ? frame.theme.destructive : ink,
+      );
+    });
+  }
+
   function controlView(frame: Frame) {
     line(frame, 6, `Worker  ·  ${api.target}`, frame.theme.heading);
     if (!control) return;
@@ -686,19 +831,20 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
       put(frame, frame.rect.columns - 2 - scopeWidth, 1, scopeWidth, scope, frame.theme.muted);
       rule(frame, 2, 4, frame.rect.columns - 4);
       let x = 2;
-      (frame.rect.columns >= 68 ? tabs : shortTabs).forEach((label, index) => {
+      (frame.rect.columns >= 78 ? tabs : shortTabs).forEach((label, index) => {
         const key = String(index + 1);
         const width = widthOf(label);
         put(frame, x, 3, 1, key, frame.theme.muted);
         put(frame, x + 2, 3, width, label, index === tab ? frame.theme.heading : frame.theme.muted);
         if (index === tab) put(frame, x + 2, 4, width, '━'.repeat(width), accent);
-        x += width + 5;
+        x += width + (frame.rect.columns >= 78 && frame.rect.columns < 82 ? 4 : 5);
       });
       rowCount = 0;
       if (tab === 0) infraView(frame);
       if (tab === 1) modelsView(frame);
       if (tab === 2) controlView(frame);
       if (tab === 3) catalogView(frame);
+      if (tab === 4) executionsView(frame);
       const footer = frame.rect.rows - 1;
       if (frame.rect.rows > 22 || tab !== 0 || frame.rect.columns >= 78)
         rule(frame, 2, footer - 2, frame.rect.columns - 4);
@@ -742,23 +888,30 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
               ]
             : searching
               ? [['Invio / Esc', 'chiude ricerca']]
-              : tab === 2 && control
-                ? [
-                    ['↑↓', 'funzione'],
-                    ...(control.hasApiKey ? [['Invio', 'modifica']] : []),
-                    ...(control.routes[use()] ? [['F7', 'ripristina']] : []),
-                    ...common,
-                  ]
-                : tab === 1
+              : tab === 4
+                ? executionDetail
                   ? [
-                      ['V', showModelTable ? 'grafici' : 'tabella'],
-                      ['P', 'periodo'],
-                      ...(showModelTable ? [['↑↓', 'scorri']] : []),
+                      ['Esc', 'elenco'],
+                      ['↑↓', 'scorri fasi'],
+                    ]
+                  : [['Invio', 'dettaglio'], ['↑↓', 'seleziona'], ...common]
+                : tab === 2 && control
+                  ? [
+                      ['↑↓', 'funzione'],
+                      ...(control.hasApiKey ? [['Invio', 'modifica']] : []),
+                      ...(control.routes[use()] ? [['F7', 'ripristina']] : []),
                       ...common,
                     ]
-                  : tab === 3 && catalog
-                    ? [['/', 'cerca'], ['↑↓', 'scorri'], ...common]
-                    : common;
+                  : tab === 1
+                    ? [
+                        ['V', showModelTable ? 'grafici' : 'tabella'],
+                        ['P', 'periodo'],
+                        ...(showModelTable ? [['↑↓', 'scorri']] : []),
+                        ...common,
+                      ]
+                    : tab === 3 && catalog
+                      ? [['/', 'cerca'], ['↑↓', 'scorri'], ...common]
+                      : common;
       let hintX = 2;
       for (const [key, label] of hints) {
         const keyWidth = key ? widthOf(key) + 1 : 0;
@@ -773,7 +926,10 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
       if (key.ctrl && key.base === 'c') return false;
       if (busy) return true;
       if (key.name === 'escape' && key.alone) {
-        if (searching) searching = false;
+        if (executionDetail) {
+          executionDetail = undefined;
+          offset = 0;
+        } else if (searching) searching = false;
         else if (confirm) confirm = undefined;
         else if (draft) draft = undefined;
         else quit();
@@ -801,8 +957,10 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
         return false;
       }
       if (key.name === 'char' && key.alone && !key.ctrl && !key.alt) {
-        const next = ['1', '2', '3', '4'].indexOf(key.text);
+        const next = ['1', '2', '3', '4', '5'].indexOf(key.text);
         if (next >= 0) {
+          executionDetail = undefined;
+          executionIndex = 0;
           tab = next;
           offset = 0;
           void load(frame);
@@ -825,6 +983,11 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
           return true;
         }
       }
+      if (tab === 4 && !executionDetail && key.name === 'enter' && key.alone) {
+        executionDetail = executions?.[executionIndex];
+        offset = 0;
+        return true;
+      }
       if (tab === 2 && control) {
         if (key.name === 'up' || key.name === 'down') {
           selected = (selected + uses.length + (key.name === 'up' ? -1 : 1)) % uses.length;
@@ -846,7 +1009,11 @@ export function createAdminView(api: AdminApi, quit: () => void, demo: boolean) 
       }
       const steps = { up: -1, down: 1, pageup: -pageSize, pagedown: pageSize };
       const step = steps[key.name as keyof typeof steps];
-      if (step && ((tab === 1 && showModelTable) || tab === 3)) {
+      if (step && tab === 4 && !executionDetail) {
+        executionIndex = Math.max(0, Math.min(executionIndex + step, rowCount - 1));
+        return true;
+      }
+      if (step && ((tab === 1 && showModelTable) || tab === 3 || tab === 4)) {
         offset = Math.max(0, Math.min(offset + step, rowCount - pageSize));
         return true;
       }

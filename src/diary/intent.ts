@@ -55,12 +55,13 @@ export async function classifyDiaryIntent(
   text: string,
   classifier?: Pick<Fetcher, 'fetch'>,
   timeoutMs = 1_500,
+  onFailure?: () => void,
 ): Promise<DiaryIntent> {
   if (!text.trim() || text.length > maxTextLength || !classifier) return 'clarify';
   try {
     const intent = await withinProviderDeadline(
       Math.min(Math.max(timeoutMs, 1), 5_000),
-      async (signal): Promise<DiaryIntent> => {
+      async (signal): Promise<DiaryIntent | undefined> => {
         const response = await classifier.fetch('https://diary-intent.internal/classify', {
           method: 'POST',
           redirect: 'manual',
@@ -70,18 +71,20 @@ export async function classifyDiaryIntent(
         });
         if (!response.ok || response.status >= 300 || signal.aborted) {
           cancelBody(response.body);
-          return 'clarify';
+          return undefined;
         }
         const bytes = await readProviderBody(response.body, 1_024, signal);
-        if (!bytes) return 'clarify';
+        if (!bytes) return undefined;
         const parsed = decodeClassifierResponse(new TextDecoder().decode(bytes));
-        return Option.isSome(parsed) ? parsed.value.intent : 'clarify';
+        return Option.isSome(parsed) ? parsed.value.intent : undefined;
       },
     );
-    return intent ?? 'clarify';
+    if (intent) return intent;
   } catch {
-    return 'clarify';
+    // Transport errors and deadlines use the same safe fallback as malformed output.
   }
+  onFailure?.();
+  return 'clarify';
 }
 
 type Row = {

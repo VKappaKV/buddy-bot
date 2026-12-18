@@ -1,5 +1,6 @@
 import { aiUses, type AiAdminState } from '../../src/ai/routes.ts';
 import { aggregateActivity, type AdminApi, type CatalogModel, type Infra } from './api.ts';
+import type { Execution } from '../../src/executions.ts';
 
 export function demoApi(): AdminApi {
   const state: AiAdminState = {
@@ -79,6 +80,61 @@ export function demoApi(): AdminApi {
   const now = new Date();
   let infraReads = 0;
   let usageReads = 0;
+  const queuedId = '2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a';
+  const executions: Execution[] = [
+    {
+      id: '7f4a8d1c-2b3e-4a5f-9c6d-0e1f2a3b4c5d',
+      parentId: queuedId,
+      startedAt: now.getTime() - 3_000,
+      channel: 'telegram',
+      input: 'voice',
+      status: 'ok',
+      durationMs: 1086,
+      intent: 'today',
+      steps: [
+        { name: 'Download', durationMs: 154, status: 'ok' },
+        { name: 'Trascrizione', durationMs: 520, status: 'ok', model: 'openai/whisper-large-v3-turbo' },
+        { name: 'Lettura intento', durationMs: 9, status: 'ok' },
+        { name: 'Decisione', durationMs: 268, status: 'ok', model: 'example/model-fast', costUsd: 0.000012 },
+        { name: 'Salvataggio intento', durationMs: 14, status: 'ok' },
+        { name: 'Lettura diario', durationMs: 18, status: 'ok' },
+        { name: 'Risposta', durationMs: 91, status: 'ok' },
+      ],
+    },
+    {
+      id: queuedId,
+      startedAt: now.getTime() - 5_000,
+      channel: 'telegram',
+      input: 'voice',
+      status: 'queued',
+      durationMs: 24,
+      steps: [{ name: 'Accodamento', durationMs: 18, status: 'ok' }],
+    },
+    {
+      id: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f',
+      startedAt: now.getTime() - 150_000,
+      channel: 'whatsapp',
+      input: 'text',
+      status: 'error',
+      durationMs: 940,
+      steps: [
+        { name: 'Scrittura diario', durationMs: 14, status: 'ok' },
+        { name: 'Risposta', durationMs: 918, status: 'error' },
+      ],
+    },
+    {
+      id: '2f098530-5116-4609-ac65-dfdcf253a7ca',
+      startedAt: now.getTime() - 310_000,
+      channel: 'telegram',
+      input: 'command',
+      status: 'ok',
+      durationMs: 127,
+      steps: [
+        { name: 'Comando', durationMs: 20, status: 'ok' },
+        { name: 'Risposta', durationMs: 102, status: 'ok' },
+      ],
+    },
+  ];
   return {
     target: 'buddy-demo',
     infra: async () => {
@@ -133,5 +189,6 @@ export function demoApi(): AdminApi {
       state.routes[use] = route;
     },
     catalog: async () => [...catalog],
+    executions: async () => structuredClone(executions),
   };
 }

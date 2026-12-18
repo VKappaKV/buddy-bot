@@ -46,46 +46,52 @@ const recapInstructions =
   'activity è un’azione svolta, progress un avanzamento, commitment un impegno futuro, reflection una riflessione. ' +
   'Usa area breve se riconoscibile, altrimenti null. Limita la description a 500 caratteri.';
 
-export function openRouterService(apiKey: string, use: AiUse, route: AiRoute): Pick<Fetcher, 'fetch'> {
+export type InferenceMetrics = { model?: string; costUsd?: number };
+
+export function openRouterService(
+  apiKey: string,
+  use: AiUse,
+  route: AiRoute,
+  metrics?: InferenceMetrics,
+): Pick<Fetcher, 'fetch'> {
   const isIntent = use === 'diary-intent';
   return {
     async fetch(_url, init) {
       const input = JSON.parse(String(init?.body)) as { text?: string; sources?: DailyNoteSource[] };
       const sources = input.sources ?? [];
+      const body = JSON.stringify({
+        ...(route.fallback_model ? { models: [route.model, route.fallback_model] } : { model: route.model }),
+        provider: {
+          require_parameters: true,
+          data_collection: 'deny',
+          zdr: true,
+          ...(route.strategy === 'balanced' ? {} : { sort: route.strategy }),
+        },
+        max_tokens: isIntent ? 256 : 4096,
+        messages: [
+          { role: 'system', content: isIntent ? intentInstructions : recapInstructions },
+          {
+            role: 'user',
+            content: isIntent
+              ? JSON.stringify({ text: input.text })
+              : JSON.stringify(sources.map(({ text }, source) => ({ source, text }))),
+          },
+        ],
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: isIntent ? 'diary_intent' : 'daily_summary',
+            strict: true,
+            schema: isIntent ? intentSchema : recapSchema,
+          },
+        },
+      });
       const response = await fetch(openRouterApi + '/chat/completions', {
         method: 'POST',
         redirect: 'manual',
         signal: init?.signal,
         headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          ...(route.fallback_model
-            ? { models: [route.model, route.fallback_model] }
-            : { model: route.model }),
-          provider: {
-            require_parameters: true,
-            data_collection: 'deny',
-            zdr: true,
-            ...(route.strategy === 'balanced' ? {} : { sort: route.strategy }),
-          },
-          max_tokens: isIntent ? 256 : 4096,
-          messages: [
-            { role: 'system', content: isIntent ? intentInstructions : recapInstructions },
-            {
-              role: 'user',
-              content: isIntent
-                ? JSON.stringify({ text: input.text })
-                : JSON.stringify(sources.map(({ text }, source) => ({ source, text }))),
-            },
-          ],
-          response_format: {
-            type: 'json_schema',
-            json_schema: {
-              name: isIntent ? 'diary_intent' : 'daily_summary',
-              strict: true,
-              schema: isIntent ? intentSchema : recapSchema,
-            },
-          },
-        }),
+        body,
       });
       if (!response.ok) {
         cancelBody(response.body);
@@ -94,7 +100,13 @@ export function openRouterService(apiKey: string, use: AiUse, route: AiRoute): P
       const bytes = await readProviderBody(response.body, 128 * 1024, init?.signal ?? undefined);
       if (!bytes) return new Response(null, { status: 422 });
       try {
-        const { choices } = JSON.parse(new TextDecoder().decode(bytes));
+        const { choices, model, usage } = JSON.parse(new TextDecoder().decode(bytes));
+        if (metrics) {
+          if (typeof model === 'string' && (model === route.model || model === route.fallback_model))
+            metrics.model = model;
+          if (typeof usage?.cost === 'number' && Number.isFinite(usage.cost) && usage.cost >= 0)
+            metrics.costUsd = usage.cost;
+        }
         const choice = choices?.[0];
         if (choice?.finish_reason !== 'stop' || typeof choice.message?.content !== 'string')
           return new Response(null, { status: 422 });

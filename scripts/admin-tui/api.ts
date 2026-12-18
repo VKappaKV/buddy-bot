@@ -8,6 +8,7 @@ import {
   type AiUse,
 } from '../../src/ai/routes.ts';
 import { cancelBody, readProviderBody } from '../../src/provider-body.ts';
+import { decodeExecutions, executionsPath } from '../../src/executions.ts';
 
 type CloudflarePanel = { title: string; metrics: [string, number][] };
 export type ModelUsage = {
@@ -185,7 +186,7 @@ export function createAdminApi(env: Env) {
     return sum(data.data.viewer.accounts[0][dataset], fields);
   }
 
-  function workerRequest(form?: URLSearchParams, signal?: AbortSignal) {
+  function workerRequest(form?: URLSearchParams, signal?: AbortSignal, path = aiAdminPath) {
     if (!target || !password) throw new Error('Imposta BUDDY_ADMIN_URL e BUDDY_AI_ADMIN_PASSWORD.');
     const origin = new URL(target);
     if (
@@ -197,7 +198,7 @@ export function createAdminApi(env: Env) {
       origin.hash
     )
       throw new Error('BUDDY_ADMIN_URL deve essere una origine HTTPS o HTTP su 127.0.0.1.');
-    return request(new URL(aiAdminPath, origin), {
+    return request(new URL(path, origin), {
       headers: {
         accept: 'application/json',
         authorization: 'Basic ' + btoa('admin:' + password),
@@ -353,6 +354,15 @@ export function createAdminApi(env: Env) {
           throw new Error('Dati OpenRouter inattesi.');
         return { credits: key.usage_daily, byok: key.byok_usage_daily };
       });
+    },
+    async executions(signal?: AbortSignal) {
+      const response = await workerRequest(undefined, signal, executionsPath);
+      const data = await json(response);
+      try {
+        return decodeExecutions(data);
+      } catch {
+        throw new Error('Dati delle esecuzioni non validi.');
+      }
     },
     async control(signal?: AbortSignal) {
       const response = await workerRequest(undefined, signal);

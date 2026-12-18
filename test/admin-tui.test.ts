@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createAdminApi } from '../scripts/admin-tui/api.ts';
 import { createAdminView } from '../scripts/admin-tui/view.ts';
 import type { AiAdminState } from '../src/ai/routes.ts';
+import { demoApi } from '../scripts/admin-tui/demo.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -243,4 +244,54 @@ it('renders the dashboards and saves or restores a route only after operator con
   app.press('enter');
   await vi.waitFor(() => expect(api.write).toHaveBeenCalledWith('daily-summary', null));
   expect(state.routes['diary-intent']).toBeNull();
+});
+
+it.each([
+  [54, 22],
+  [80, 24],
+])('keeps the selected execution open at %ix%i', async (columns, rows) => {
+  const api = createAdminApi({ BUDDY_ADMIN_URL: 'https://buddy.test', BUDDY_AI_ADMIN_PASSWORD: 'test' });
+  const traces = await demoApi().executions();
+  const quit = vi.fn();
+  const fetch = vi.fn(async (url: URL, init: RequestInit) => {
+    expect(url.href).toBe('https://buddy.test/admin/executions');
+    expect(new Headers(init.headers).get('authorization')).toBe('Basic ' + btoa('admin:test'));
+    return Response.json(traces);
+  });
+  vi.stubGlobal('fetch', fetch);
+  const view = createAdminView(api, quit, false);
+  const app = createTestApp({ ...view.options, columns, rows });
+  const screen = () => {
+    app.settle();
+    return app.screen().join('\n');
+  };
+  try {
+    app.press('5');
+    await vi.waitFor(() => expect(screen()).toContain('In coda'));
+    expect(screen()).toContain('5 Esec');
+    app.press('down');
+    app.press('enter');
+    expect(screen()).toContain('Traccia 2d3e4f5a');
+    expect(screen()).toContain('Accodamento');
+    app.press('escape');
+    expect(quit).not.toHaveBeenCalled();
+    expect(screen()).toContain('Esecuzioni recenti');
+    app.press('up');
+    app.press('enter');
+    expect(screen()).toContain('Origine 2d3e4f5a');
+    expect(screen()).toContain('Trascrizione');
+    expect(screen()).toMatch(/Trascrizione.*—/u);
+    expect(screen()).toContain('0,000012');
+    traces.shift();
+    await view.load(app.frame);
+    expect(screen()).toContain('Traccia 7f4a8d1c');
+    app.press('pagedown');
+    expect(screen()).toContain('Risposta');
+    app.press('escape');
+    expect(screen()).toContain('Esecuzioni recenti');
+    app.press('escape');
+    expect(quit).toHaveBeenCalledOnce();
+  } finally {
+    view.stop();
+  }
 });

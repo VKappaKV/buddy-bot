@@ -1,4 +1,6 @@
 import { readUtf8Body } from '../provider-body.ts';
+import { executionsPath } from '../executions.ts';
+import { recentExecutions } from '../execution-log.ts';
 import { fetchCatalog } from './catalog.ts';
 import {
   aiAdminPath,
@@ -50,6 +52,10 @@ export async function serveAiAdmin(
       headers: { ...headers, 'WWW-Authenticate': 'Basic realm="Buddy AI", charset="UTF-8"' },
     });
 
+  if (url.pathname === executionsPath) {
+    if (request.method !== 'GET') return reply('Metodo non consentito.', 405);
+    return Response.json(await recentExecutions(db), { headers });
+  }
   if (request.method === 'POST') {
     if (request.headers.get('origin') !== url.origin) return reply('Origine non valida.', 403);
     if (request.headers.get('content-type')?.split(';')[0] !== 'application/x-www-form-urlencoded')

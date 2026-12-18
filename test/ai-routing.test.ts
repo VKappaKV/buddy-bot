@@ -13,8 +13,9 @@ const model = {
   pricing: { prompt: '0.000001', completion: '0.000002' },
 };
 
-function completion(content: unknown) {
+function completion(content: unknown, metrics?: { model: string; usage: { cost: number } }) {
   return Response.json({
+    ...metrics,
     choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(content) } }],
   });
 }
@@ -38,7 +39,7 @@ it('allows only the admin to save a catalog route and uses the selected models a
         provider: { sort: 'latency', zdr: true, data_collection: 'deny', require_parameters: true },
         response_format: { type: 'json_schema' },
       });
-      return completion({ intent: 'today' });
+      return completion({ intent: 'today' }, { model: 'vendor/fallback', usage: { cost: 0.0000021 } });
     });
     vi.stubGlobal('fetch', fetch);
     // Workerd exposes this comparison on SubtleCrypto. Node exposes the same primitive separately.
@@ -86,9 +87,14 @@ it('allows only the admin to save a catalog route and uses the selected models a
       hasApiKey: true,
       routes: { 'diary-intent': route, 'daily-summary': null },
     });
+    const observed = {};
     await expect(
-      classifyDiaryIntent('Che cosa ho scritto oggi?', openRouterService('test-key', 'diary-intent', route!)),
+      classifyDiaryIntent(
+        'Che cosa ho scritto oggi?',
+        openRouterService('test-key', 'diary-intent', route!, observed),
+      ),
     ).resolves.toBe('today');
+    expect(observed).toEqual({ model: 'vendor/fallback', costUsd: 0.0000021 });
 
     form.set('model', 'vendor/not-in-catalog');
     expect((await submit(form)).status).toBe(400);

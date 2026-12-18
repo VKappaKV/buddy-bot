@@ -4,7 +4,13 @@
 
 Completare gli item di sviluppo aperti, aggiornare la roadmap Trello man mano che cambia lo stato e consegnare una vista di priorità, sviluppi futuri e valutazioni dei worker. La direzione pubblicata il 28 novembre definisce il percorso critico del MVP. Gli item storici e successivi restano visibili con le loro dipendenze.
 
-## Stato corrente · 3 dicembre 2026
+## Telemetria e vista Esecuzioni · 17 dicembre 2026
+
+Su `main` a `09299c7`, il working tree integra la scheda **5** con il Worker e D1. La migrazione [0026](migrations/0026_executions.sql) aggiunge il registro tecnico. Il Worker scrive le tracce in background e la TUI legge le ultime 50 degli ultimi sette giorni tramite `GET /admin/executions`. Il lavoro locale su sito, adapter Telegram e ottimizzazioni di acquisizione era già presente.
+
+Verifica locale con `pnpm check` e `pnpm exec vitest run` superata il 17 dicembre, 318 prove su 47 file. Miniflare copre accesso admin, messaggi, riprove e rinvii vocali, chiarimenti e riepiloghi con servizi simulati. In `pnpm admin:tui --demo`, **5** e **Invio** aprono le fasi del vocale. Il collaudo sul pilota richiede al gestore dello stage di applicare la migrazione, distribuire il Worker e confrontare messaggi sintetici e tracce con le risorse reali. [Guida](docs/admin-tui.md)
+
+## Stato al 3 dicembre 2026
 
 **Base per riprendere.** `main` contiene l'integrazione del pilota nel merge `3a382e5`. Sono presenti modifiche locali preesistenti in `README.md`, `docs/pilot-validation.md`, `site/src/lib/buddy-chat/ChatThread.svelte` e `site/src/routes/+page.svelte`. Il tracciamento del 1 dicembre documenta una fase precedente. [Roadmap corrente](https://trello.com/c/XoGtpwma) · [Specifica di prodotto](https://trello.com/c/0GewJvjL)
 

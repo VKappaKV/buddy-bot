@@ -8,8 +8,9 @@ import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath, URL, URLSearchParams } from 'node:url';
 import { build } from 'esbuild';
 import { Miniflare, type MiniflareOptions, type Request } from 'miniflare';
-import { afterAll, beforeAll, describe, test } from 'vitest';
+import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { createDailyNoteStore } from '../src/daily/note/store.ts';
+import { decodeExecutions, executionsPath } from '../src/executions.ts';
 import { d1MigrationStatements } from './d1-fixture.ts';
 
 const telegramUser = {
@@ -413,6 +414,24 @@ describe('Chat SDK 4.45.0 su Cloudflare Workers locale', { concurrent: false, sh
     }
   });
 
+  const executionsUrl = 'https://buddy.test' + executionsPath;
+  const adminHeaders = { authorization: 'Basic ' + btoa('admin:prototype-ai-admin-test-password') };
+  async function executions(instance: Miniflare) {
+    const response = await instance.dispatchFetch(executionsUrl, { headers: adminHeaders });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    return decodeExecutions(await response.json());
+  }
+
+  test('exposes execution metadata only to an authenticated admin, read-only', async () => {
+    assert.equal((await runtime.dispatchFetch(executionsUrl)).status, 401);
+    assert.equal(
+      (await runtime.dispatchFetch(executionsUrl, { method: 'POST', headers: adminHeaders })).status,
+      405,
+    );
+    assert.deepEqual(await executions(runtime), []);
+  });
+
   test('serves the AI routing panel only after operator sign-in', async () => {
     const url = 'https://buddy.test/admin/ai';
     const unauthorized = await runtime.dispatchFetch(url);
@@ -504,6 +523,30 @@ describe('Chat SDK 4.45.0 su Cloudflare Workers locale', { concurrent: false, sh
     assert.equal(rows.filter((row) => row.receipt === 'sent').length, 4);
     assert.equal(rows.filter((row) => row.text === transcript).length, 2);
     assert.equal(confirmations.length, 4);
+    const traces = await vi.waitFor(async () => {
+      const recent = await executions(runtime);
+      assert.equal(recent.filter((item) => item.input === 'voice').length, 2);
+      return recent;
+    });
+    for (const channel of ['whatsapp', 'telegram']) {
+      const voice = traces.find((item) => item.channel === channel && item.input === 'voice');
+      assert.equal(voice?.status, 'ok');
+      assert.deepEqual(
+        voice.steps.filter((step) => step.name !== 'Lettura intento').map((step) => step.name),
+        ['Download', 'Trascrizione', 'Scrittura diario', 'Risposta'],
+      );
+    }
+    const serialized = JSON.stringify(traces);
+    for (const secret of [
+      transcript,
+      telegramPair,
+      whatsappPair,
+      whatsappUser,
+      'Testo Telegram',
+      'Testo WhatsApp',
+      '2718:11',
+    ])
+      assert.ok(!serialized.includes(secret));
   });
 
   test('WhatsApp deduplica le riconsegne e salva testi identici con ID distinti', async () => {
@@ -826,6 +869,11 @@ describe('Chat SDK 4.45.0 su Cloudflare Workers locale', { concurrent: false, sh
       );
       assert.equal(telegramFileLookups.length, beforeLookups + 1);
       assert.equal(telegramFileLookups.at(-1), badId);
+      await vi.waitFor(async () => {
+        const failed = (await executions(queueRuntime)).find((item) => item.parentId);
+        assert.equal(failed?.status, 'error');
+        assert.ok(failed.steps.some((step) => step.name === 'Download' && step.status === 'error'));
+      });
       assert.equal(transcriptionRequests, beforeTranscriptions);
       assert.deepEqual(fakeErrors, []);
       assert.equal(
@@ -928,7 +976,10 @@ describe('Chat SDK 4.45.0 su Cloudflare Workers locale', { concurrent: false, sh
       assert.deepEqual(quotaWait, { quota_until: parked.next_attempt_at });
       assert.equal(confirmations.length, beforeConfirmations);
       assert.equal(transcriptionRequests, beforeTranscriptions + 1);
+      const ingress = (await executions(queueRuntime)).find((item) => item.status === 'queued');
+      assert.ok(ingress);
       assert.deepEqual(JSON.parse(parked.job_json), {
+        executionId: ingress.id,
         userId: String(telegramUser.id),
         messageId,
         threadId: 'telegram:2718',
@@ -1123,6 +1174,7 @@ describe('Chat SDK 4.45.0 su Cloudflare Workers locale', { concurrent: false, sh
       const parkedJob = JSON.parse(parkedRows[0].job) as Record<string, unknown>;
       assert.deepEqual(Object.keys(parkedJob).sort(), [
         'caption',
+        'executionId',
         'fileId',
         'fileSize',
         'localDay',
@@ -1132,6 +1184,10 @@ describe('Chat SDK 4.45.0 su Cloudflare Workers locale', { concurrent: false, sh
         'userId',
       ]);
       assert.equal(parkedJob.messageId, messageId);
+      const attempts = (await executions(queueRuntime)).filter(
+        (item) => item.parentId === parkedJob.executionId,
+      );
+      assert.ok(attempts.length >= 2 && attempts.every((item) => item.status === 'retry'));
       assert.equal(parkedJob.caption, 'nota vocale da redrive');
       assert.equal('audio' in parkedJob, false, 'the DLQ contains metadata, not audio bytes');
 
@@ -1844,6 +1900,19 @@ describe('Chat SDK 4.45.0 su Cloudflare Workers locale', { concurrent: false, sh
       );
       assert.equal((await entries()).length, 2);
       await send(4116, offline);
+      const traces = await executions(demo);
+      const voice = traces.find((item) => item.input === 'voice' && item.intent === 'today');
+      assert.ok(voice?.parentId);
+      assert.ok(traces.some((item) => item.id === voice.parentId && item.status === 'queued'));
+      assert.ok(traces.some((item) => item.input === 'command' && item.status === 'ok'));
+      assert.ok(
+        traces.some(
+          (item) =>
+            item.intent === 'clarify' &&
+            item.steps.some((step) => step.name === 'Decisione' && step.status === 'error'),
+        ),
+      );
+      assert.equal(traces.filter((item) => item.input === 'text' && item.intent === 'save').length, 1);
       await demo.setOptions({ ...demoOptions, serviceBindings: {} });
       database = await demo.getD1Database('DB');
       await send(4102, askToday);
@@ -1853,7 +1922,20 @@ describe('Chat SDK 4.45.0 su Cloudflare Workers locale', { concurrent: false, sh
         replyTo: telegram(4116, offline).message,
         entities: [{ type: 'bot_command', offset: 0, length: 6 }],
       });
-      await expectDelivery(demo, 'telegram', fallback);
+      failConfirmation = true;
+      try {
+        await expectDelivery(demo, 'telegram', fallback);
+      } finally {
+        failConfirmation = false;
+      }
+      await vi.waitFor(async () => {
+        const failed = (await executions(demo)).find(
+          (item) => item.input === 'command' && item.status === 'error',
+        );
+        assert.ok(failed);
+        assert.ok(failed.steps.some((step) => step.name === 'Risposta' && step.status === 'error'));
+        assert.ok(failed.steps.some((step) => step.name === 'Scrittura diario' && step.status === 'ok'));
+      });
       assert.equal((await entries()).find((row) => row.message_id === '2718:4116')?.text, offline);
       assert.equal((await entries()).length, 3);
       assert.deepEqual(fakeErrors, []);
@@ -1964,6 +2046,11 @@ describe('Chat SDK 4.45.0 su Cloudflare Workers locale', { concurrent: false, sh
       assert.equal(calls.filter((day) => day === earlierDay).length, 1);
       assert.equal(calls.filter((day) => day === correctedDay).length, 1);
       assert.equal(calls.filter((day) => day === otherWeekDay).length, 1);
+      await vi.waitFor(async () => {
+        const summaries = (await executions(demo)).filter((item) => item.input === 'summary');
+        assert.equal(summaries.length, 3);
+        assert.ok(summaries.every((item) => item.steps[0].name === 'Riepilogo AI' && item.status === 'ok'));
+      });
 
       const initialDaily = await push(5104, '/giorno ' + correctedDay);
       assert.ok(

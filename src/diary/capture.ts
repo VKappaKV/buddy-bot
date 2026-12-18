@@ -1,4 +1,5 @@
 import { isCalendarDay } from '../calendar.ts';
+import type { ExecutionTrace } from '../execution-log.ts';
 import { Context, Effect, Layer, Schema } from 'effect';
 import { createDailyNoteStore } from '../daily/note/store.ts';
 import { TelegramVoiceUnavailable } from '../voice/job.ts';
@@ -65,7 +66,11 @@ class DiaryStorage extends Context.Service<
 const storage = <A>(use: () => Promise<A>) =>
   Effect.tryPromise({ try: use, catch: (cause) => new StorageFailure({ cause }) });
 
-export function cloudflareDiary(db: Pick<D1Database, 'prepare' | 'batch'>, voice?: VoiceFence) {
+export function cloudflareDiary(
+  db: Pick<D1Database, 'prepare' | 'batch'>,
+  voice?: VoiceFence,
+  trace?: ExecutionTrace,
+) {
   const dailyNotes = createDailyNoteStore(db);
   const voiceAuthority = (now: number, candidate: { channel: Channel; id: string; userId: string }) => {
     const guard = voiceWriteGuard(voice, now, candidate);
@@ -162,7 +167,8 @@ export function cloudflareDiary(db: Pick<D1Database, 'prepare' | 'batch'>, voice
             `UPDATE diary SET receipt='sending' WHERE channel=? AND message_id=? AND owner=? AND receipt='pending'${guard.sql}`,
           )
           .bind(channel, id, userId, ...guard.values);
-        const results = await db.batch([...writes, claim]);
+        const save = () => db.batch([...writes, claim]);
+        const results = await (trace ? trace.measure('Scrittura diario', save) : save());
         if (voice && !results[0]?.results?.length) throw new Error('Voice authority unavailable');
         return Boolean(results.at(-1)?.meta.changes);
       }),
