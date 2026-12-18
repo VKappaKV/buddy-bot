@@ -120,11 +120,10 @@ function fromRow(row: Row, now: number): DiaryIntentRecord {
 }
 
 export function createDiaryIntentStore(db: Pick<D1Database, 'prepare'>): DiaryIntentStore {
+  const columns = 'owner_id,message_id,intent,choice,text_payload,sent_at,local_day,created_at,expires_at';
   const readRow = async (ownerId: string, messageId: string) =>
     db
-      .prepare(
-        'SELECT owner_id,message_id,intent,choice,text_payload,sent_at,local_day,created_at,expires_at FROM diary_intents WHERE owner_id=? AND message_id=?',
-      )
+      .prepare(`SELECT ${columns} FROM diary_intents WHERE owner_id=? AND message_id=?`)
       .bind(ownerId, messageId)
       .first<Row>();
   return {
@@ -149,9 +148,9 @@ export function createDiaryIntentStore(db: Pick<D1Database, 'prepare'>): DiaryIn
         id: input.messageId,
         userId: input.ownerId,
       });
-      await db
+      const inserted = await db
         .prepare(
-          `INSERT OR IGNORE INTO diary_intents (owner_id,message_id,intent,text_payload,sent_at,local_day,created_at,expires_at) SELECT ?,?,?,?,?,?,?,? WHERE 1=1${guard.sql}`,
+          `INSERT OR IGNORE INTO diary_intents (owner_id,message_id,intent,text_payload,sent_at,local_day,created_at,expires_at) SELECT ?,?,?,?,?,?,?,? WHERE 1=1${guard.sql} RETURNING ${columns}`,
         )
         .bind(
           input.ownerId,
@@ -164,8 +163,8 @@ export function createDiaryIntentStore(db: Pick<D1Database, 'prepare'>): DiaryIn
           expiresAt,
           ...guard.values,
         )
-        .run();
-      const row = await readRow(input.ownerId, input.messageId);
+        .first<Row>();
+      const row = inserted ?? (await readRow(input.ownerId, input.messageId));
       return row ? fromRow(row, now) : null;
     },
     async read(ownerId, messageId, now = Date.now()) {
@@ -179,11 +178,11 @@ export function createDiaryIntentStore(db: Pick<D1Database, 'prepare'>): DiaryIn
         return { accepted: false, record: null };
       const updated = await db
         .prepare(
-          "UPDATE diary_intents SET choice=?,text_payload=CASE WHEN ?='today' THEN NULL ELSE text_payload END,sent_at=CASE WHEN ?='today' THEN NULL ELSE sent_at END,local_day=CASE WHEN ?='today' THEN NULL ELSE local_day END WHERE owner_id=? AND message_id=? AND intent='clarify' AND expires_at>? AND choice IS NULL",
+          `UPDATE diary_intents SET choice=?,text_payload=CASE WHEN ?='today' THEN NULL ELSE text_payload END,sent_at=CASE WHEN ?='today' THEN NULL ELSE sent_at END,local_day=CASE WHEN ?='today' THEN NULL ELSE local_day END WHERE owner_id=? AND message_id=? AND intent='clarify' AND expires_at>? AND choice IS NULL RETURNING ${columns}`,
         )
         .bind(input.choice, input.choice, input.choice, input.choice, input.ownerId, input.messageId, now)
-        .run();
-      const row = await readRow(input.ownerId, input.messageId);
+        .first<Row>();
+      const row = updated ?? (await readRow(input.ownerId, input.messageId));
       if (!row) return { accepted: false, record: null };
       const sameChoice = row.intent === 'clarify' && row.choice === input.choice;
       const payload =
@@ -195,7 +194,7 @@ export function createDiaryIntentStore(db: Pick<D1Database, 'prepare'>): DiaryIn
             }
           : undefined;
       return {
-        accepted: Boolean(updated.meta.changes) || sameChoice,
+        accepted: sameChoice,
         record: fromRow(row, now),
         ...(payload ? { payload } : {}),
       };

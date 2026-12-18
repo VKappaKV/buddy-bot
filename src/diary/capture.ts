@@ -45,19 +45,19 @@ class DiaryStorage extends Context.Service<
   {
     owner(channel: Channel): Effect.Effect<string | null, StorageFailure>;
     pair(channel: Channel, userId: string): Effect.Effect<boolean, StorageFailure>;
-    exists(message: MessageKey): Effect.Effect<boolean, StorageFailure>;
+    captureState(
+      message: typeof Incoming.Type,
+      fixedOwner?: string,
+    ): Effect.Effect<'new' | 'existing' | 'ignore', StorageFailure>;
     checkVoiceAuthority(message: MessageKey & { userId: string }): Effect.Effect<void, StorageFailure>;
     claimVoiceDiagnostic(message: MessageKey & { userId: string }): Effect.Effect<boolean, StorageFailure>;
-    save(
-      message: MessageKey & { userId: string; text: string; sentAt?: number; localDay?: string },
-    ): Effect.Effect<void, StorageFailure>;
+    saveAndClaimReceipt(message: typeof Incoming.Type, text?: string): Effect.Effect<boolean, StorageFailure>;
     listDay(input: {
       channel: 'telegram';
       userId: string;
       localDay: string;
       after?: { sentAt: number; messageId: string };
     }): Effect.Effect<Array<{ messageId: string; sentAt: number; text: string }>, StorageFailure>;
-    claimReceipt(message: MessageKey): Effect.Effect<boolean, StorageFailure>;
     finishReceipt(message: MessageKey, status: Receipt): Effect.Effect<void, StorageFailure>;
   }
 >()('buddy-bot/DiaryStorage') {}
@@ -71,25 +71,6 @@ export function cloudflareDiary(db: Pick<D1Database, 'prepare' | 'batch'>, voice
     const guard = voiceWriteGuard(voice, now, candidate);
     return db.prepare(`SELECT 1 WHERE 1=1${guard.sql}`).bind(...guard.values);
   };
-  async function writeEntry(
-    statement: D1PreparedStatement,
-    after?: D1PreparedStatement | null,
-    candidate?: { channel: Channel; id: string; userId: string },
-  ) {
-    const writes = after ? [statement, after] : [statement];
-    if (!voice) return after ? (await db.batch(writes))[0] : statement.run();
-    const proof = voiceAuthority(
-      Date.now(),
-      candidate ?? {
-        channel: 'telegram',
-        id: voice.messageId,
-        userId: voice.ownerId,
-      },
-    );
-    const [authority, result] = await db.batch([proof, ...writes]);
-    if (!authority?.results?.length) throw new Error('Voice authority unavailable');
-    return result;
-  }
   return Layer.succeed(DiaryStorage, {
     owner: (channel) =>
       storage(() =>
@@ -103,12 +84,24 @@ export function cloudflareDiary(db: Pick<D1Database, 'prepare' | 'batch'>, voice
           .run();
         return Boolean(result.meta.changes);
       }),
-    exists: ({ channel, id }) =>
-      storage(async () =>
-        Boolean(
-          await db.prepare('SELECT 1 FROM diary WHERE channel=? AND message_id=?').bind(channel, id).first(),
-        ),
-      ),
+    captureState: ({ channel, id, userId }, fixedOwner) =>
+      storage(async () => {
+        const paired = fixedOwner === undefined;
+        if (!paired && userId !== fixedOwner) return 'ignore';
+        const ownerCheck = paired
+          ? ' WHERE EXISTS (SELECT 1 FROM test_owners WHERE channel=? AND user_id=?)'
+          : '';
+        const row = await db
+          .prepare(
+            `SELECT (SELECT receipt FROM diary WHERE channel=? AND message_id=?) AS receipt${ownerCheck}`,
+          )
+          .bind(channel, id, ...(paired ? [channel, userId] : []))
+          .first<{ receipt: string | null }>();
+        if (!row) return 'ignore';
+        if (row.receipt === null) return 'new';
+        // Queued deliveries must still prove voice authority on replay.
+        return voice || row.receipt === 'pending' ? 'existing' : 'ignore';
+      }),
     checkVoiceAuthority: (message) =>
       storage(async () => {
         if (voice && !(await voiceAuthority(Date.now(), message).first()))
@@ -146,17 +139,32 @@ export function cloudflareDiary(db: Pick<D1Database, 'prepare' | 'batch'>, voice
         const result = await claim.run();
         return Boolean(result.meta.changes);
       }),
-    save: ({ channel, id, userId, text, sentAt, localDay }) =>
+    saveAndClaimReceipt: (message, text) =>
       storage(async () => {
-        const candidate = { channel, id, userId };
-        const guard = voiceWriteGuard(voice, Date.now(), candidate);
-        const entry = db
-          .prepare(`INSERT INTO diary (channel,message_id,owner,text,sent_at,local_day)
+        const { channel, id, userId, sentAt, localDay } = message;
+        const now = Date.now();
+        const writes = voice ? [voiceAuthority(now, message)] : [];
+        if (text !== undefined) {
+          const guard = voiceWriteGuard(voice, now, message);
+          const entry = db
+            .prepare(`INSERT INTO diary (channel,message_id,owner,text,sent_at,local_day)
                SELECT ?,?,?,?,?,? WHERE 1=1${guard.sql} ON CONFLICT(channel,message_id) DO NOTHING`)
-          .bind(channel, id, userId, text, sentAt ?? null, localDay ?? null, ...guard.values);
-        const dayChanged =
-          channel === 'telegram' && localDay ? dailyNotes.dirtyStatement(userId, localDay) : null;
-        await writeEntry(entry, dayChanged, candidate);
+            .bind(channel, id, userId, text, sentAt ?? null, localDay ?? null, ...guard.values);
+          writes.push(entry);
+          // dirtyStatement uses changes() from the immediately preceding insert.
+          const dayChanged =
+            channel === 'telegram' && localDay ? dailyNotes.dirtyStatement(userId, localDay) : null;
+          if (dayChanged) writes.push(dayChanged);
+        }
+        const guard = voiceWriteGuard(voice, now);
+        const claim = db
+          .prepare(
+            `UPDATE diary SET receipt='sending' WHERE channel=? AND message_id=? AND owner=? AND receipt='pending'${guard.sql}`,
+          )
+          .bind(channel, id, userId, ...guard.values);
+        const results = await db.batch([...writes, claim]);
+        if (voice && !results[0]?.results?.length) throw new Error('Voice authority unavailable');
+        return Boolean(results.at(-1)?.meta.changes);
       }),
     listDay: ({ channel, userId, localDay, after }) =>
       storage(async () => {
@@ -173,16 +181,6 @@ export function cloudflareDiary(db: Pick<D1Database, 'prepare' | 'batch'>, voice
           sentAt: sent_at,
           text,
         }));
-      }),
-    claimReceipt: ({ channel, id }) =>
-      storage(async () => {
-        const guard = voiceWriteGuard(voice, Date.now());
-        const update = db
-          .prepare(
-            `UPDATE diary SET receipt='sending' WHERE channel=? AND message_id=? AND receipt='pending'${guard.sql}`,
-          )
-          .bind(channel, id, ...guard.values);
-        return Boolean((await writeEntry(update))?.meta?.changes);
       }),
     finishReceipt: ({ channel, id }, status) =>
       storage(async () => {
@@ -214,19 +212,21 @@ export const capture = Effect.fn('capture')(function* (
     return;
   }
   const diary = yield* DiaryStorage;
-  const user = policy.testUser ?? (yield* diary.owner(message.channel));
   const respond = (text: string) =>
     Effect.tryPromise({ try: () => reply(text), catch: (cause) => new ReplyFailure({ cause }) });
 
   if (policy.pairCode && message.text.trim() === policy.pairCode) {
+    const user = policy.testUser ?? (yield* diary.owner(message.channel));
     if (user && user !== message.userId) return;
     if (yield* diary.pair(message.channel, message.userId)) yield* respond('Canale di test collegato.');
     return;
   }
-  if (message.userId !== user || (!message.text.trim() && !voice)) return;
+  if (!message.text.trim() && !voice) return;
+  const state = yield* diary.captureState(message, policy.testUser);
+  if (state === 'ignore') return;
 
-  if (!(yield* diary.exists(message))) {
-    let text = message.text;
+  let text = message.text;
+  if (state === 'new') {
     if (voice) {
       const download = voice.download;
       if (!download || (voice.size ?? 0) > audioLimit) return yield* new VoiceFailure({});
@@ -269,10 +269,9 @@ export const capture = Effect.fn('capture')(function* (
         return;
       }
     }
-    yield* diary.save({ ...message, text });
   }
 
-  const receipt = yield* diary.claimReceipt(message);
+  const receipt = yield* diary.saveAndClaimReceipt(message, state === 'new' ? text : undefined);
   if (!receipt) return;
   // An ambiguous provider failure must not trigger a second confirmation.
   const status = yield* respond('Annotazione salvata.').pipe(
